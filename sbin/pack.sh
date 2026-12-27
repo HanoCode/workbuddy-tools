@@ -21,8 +21,13 @@ cp "$DIR/package.json" "$DIR/README.md" "$DIR/LICENSE" "$STAGE/"
 # 清理开发产物与系统垃圾
 find "$STAGE" -name "*.log" -o -name ".DS_Store" -o -name "*.pid" | xargs rm -f 2>/dev/null || true
 
-# 校验 daemon 版本号与包版本一致
-DAEMON_V=$(grep -m1 "const VERSION" "$STAGE/daemon/daemon.js" | sed "s/.*'\(.*\)'.*/\1/")
+# 校验 daemon 版本号与包版本一致（支持字面量或从 package.json 单一来源读取）
+DAEMON_V=$(node -e "
+const fs=require('fs');
+const s=fs.readFileSync(process.argv[1],'utf8');
+const m=s.match(/const VERSION\s*=\s*'([^']+)'/);
+process.stdout.write(m ? m[1] : require(process.argv[2]).version);
+" "$STAGE/daemon/daemon.js" "$STAGE/package.json")
 [ "$DAEMON_V" = "$VERSION" ] || { echo "✗ 版本不一致: daemon=$DAEMON_V package=$VERSION"; exit 1; }
 
 mkdir -p "$OUT"
