@@ -1,0 +1,90 @@
+'use strict';
+// checkin.js —— 每日签到（daemon 直调官方 API，D0 数据面）
+// 端点：POST {host}/v2/billing/meter/daily-checkin（回退 /billing/meter/daily-checkin），
+// host 由账号令牌 JWT iss 决定。成功判定与原版一致：code 0 且 HTTP ok，或 code 10001 且消息含「已签到」。
+// 幂等：per-uid 每日一次（本地状态文件），跳过今日已签。
+const fs = require('node:fs');
+const path = require('node:path');
+const { DATA_DIR, log, atomicWrite, readJson, nowStr } = require('./core.js');
+const keyring = require('./keyring.js');
+
+const STATE_FILE = path.join(DATA_DIR, 'checkin-state.json');
+// 判定正则与语义移植自原版 classifyCheckinResult（网关假 200 / 重复签到 / 活动未开启全覆盖）
+const INACTIVE_MESSAGE = /未开启|未开始|未开放|已过期|无.*活动|活动.*(?:结束|关闭|暂停)/i;
+const ALREADY_MESSAGE = /已签到|已领取|已经.*(?:签到|领取)|重复签到|already\s*(?:checked[- ]?in|claimed)|already/i;
+
+function classify({ httpOk, code, message }) {
+  const normalizedCode = Number.isFinite(Number(code)) && code !== '' && code !== null ? Number(code) : null;
+  const text = String(message || '');
+  const inactive = INACTIVE_MESSAGE.test(text);
+  const already = normalizedCode === 10001 && !inactive && ALREADY_MESSAGE.test(text);
+  const ok = !inactive && ((normalizedCode === 0 && !!httpOk) || already);
+  return { ok, already, inactive, code: normalizedCode, message: text };
+}
+
+function stateRead() { return readJson(STATE_FILE, {}) || {}; }
+function todayKey() { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; }
+
+function stateFor(uid) {
+  const s = stateRead();
+  return (s[uid] && s[uid].date === todayKey()) ? s[uid] : null;
+}
+
+function stateSave(uid, entry) {
+  const s = stateRead();
+  s[uid] = Object.assign({ date: todayKey(), at: nowStr() }, entry);
+  atomicWrite(STATE_FILE, JSON.stringify(s, null, 2), 0o600);
+}
+
+async function checkinUid(uid) {
+  const done = stateFor(uid);
+  if (done && done.ok) return { uid, ok: true, skipped: true, reason: '今日已签到' };
+  const token = await keyring.validTokenForUid(uid);
+  if (!token) return { uid, ok: false, reason: '无可用令牌（备份缺失或取钥失败）' };
+  const host = keyring.jwtHost(token) || 'https://www.codebuddy.cn';
+
+  let last = null;
+  for (const endpoint of ['/v2/billing/meter/daily-checkin', '/billing/meter/daily-checkin']) {
+    try {
+      const r = await fetch(host + endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(12000),
+      });
+      let j = null; try { j = await r.json(); } catch (_) {}
+      const code = j && j.code;
+      const msg = String((j && j.msg) || (j && j.message) || '');
+      const cls = classify({ httpOk: r.ok, code, message: msg });
+      if (cls.ok && !cls.already) {
+        const reward = j.data && (j.data.credit ?? j.data.reward ?? j.data.increaseCredit);
+        stateSave(uid, { ok: true, reward: reward ?? null });
+        log('checkin', `签到成功 uid=${uid.slice(0, 8)}…${reward != null ? ` +${reward}` : ''}`);
+        return { uid, ok: true, reward: reward ?? null };
+      }
+      if (cls.already) {
+        stateSave(uid, { ok: true, skipped: true });
+        return { uid, ok: true, skipped: true, reason: '今日已签到' };
+      }
+      if (cls.inactive) {
+        stateSave(uid, { ok: false, reason: '签到活动未开启' });
+        return { uid, ok: false, reason: '签到活动未开启' };
+      }
+      last = `${r.status} ${cls.code ?? ''} ${msg}`.trim();
+    } catch (e) { last = e.message; }
+  }
+  stateSave(uid, { ok: false, reason: last });
+  log('checkin', `签到失败 uid=${uid.slice(0, 8)}…: ${last}`);
+  return { uid, ok: false, reason: last };
+}
+
+async function checkinAll(ids) {
+  const out = [];
+  for (const uid of ids) {
+    out.push(await checkinUid(uid));
+    await new Promise((r) => setTimeout(r, 400)); // 轻微间隔，降低请求特征
+  }
+  return out;
+}
+
+module.exports = { checkinUid, checkinAll, stateFor };

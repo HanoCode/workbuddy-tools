@@ -1,0 +1,277 @@
+'use strict';
+// channels/cdp.js —— CDP 面板通道（纯 UI 注入）：
+// 探测调试端口 → 选 WorkBuddy 页面 target → WebSocket 连接 → 注入轻量面板 →
+// 页面加载后补注 + 挂载校验 → Network 认证事件触发账号备份回调。
+// 不做任何页面操作（无输入、无点击、无弹窗处理）。
+// 另注入一条隐藏样式，屏蔽官方开发模式自带的性能浮层（见 PERF_HIDE）。
+const fs = require('node:fs');
+const path = require('node:path');
+const { log, sleep } = require('../core.js');
+
+const PANEL_FILE = path.join(__dirname, '..', '..', 'panel', 'panel.js');
+const API_RE = /\/auth|\/token|login|realms/i; // 登录/令牌类请求特征（只看 URL，不读请求体）
+
+// 官方开发模式会常驻显示性能浮层（CPU / Memory / FPS）。它由渲染层 isDev 触发，而
+// isDev = NODE_ENV === 'development'——与 CDP 端口不被剥离是同一个开关，无法只留其一。
+// 这里只注入一条隐藏样式：不改官方逻辑、不动桥接对象，浮层节点仍由官方 React 管理
+// （CSS 隐藏不会与 React 的挂载/卸载冲突）。两个选择器互为兜底，防官方改名后静默失效。
+const PERF_HIDE = `(() => {
+  const add = () => {
+    const parent = document.head || document.documentElement;
+    if (!parent) return false;
+    if (!document.getElementById('wd-perf-hide')) {
+      const s = document.createElement('style');
+      s.id = 'wd-perf-hide';
+      s.textContent = '.workbuddy-performance-monitor,[data-testid=performance-monitor]{display:none!important}';
+      parent.appendChild(s);
+    }
+    return true;
+  };
+  // 新文档钩子触发时 <html> 可能尚未创建：等根节点出现再挂
+  if (!add()) new MutationObserver((_, mo) => { if (add()) mo.disconnect(); }).observe(document, { childList: true });
+})()`;
+
+class CdpChannel {
+  constructor({ port = 9222, onBackup }) {
+    this.port = port;
+    this.onBackup = onBackup || (() => {});
+    this.ws = null;
+    this.seq = 0;
+    this.pending = new Map(); // id → {resolve,reject}
+    this.connected = false;
+    this.injected = false;
+    this.targetUrl = '';
+    this.stopped = false;
+  }
+
+  log(m) { log('cdp', m); }
+
+  async probe() {
+    try {
+      const r = await fetch(`http://127.0.0.1:${this.port}/json/list`, { signal: AbortSignal.timeout(1500) });
+      const list = await r.json();
+      // 选主页面：file:// 且路径含 WorkBuddy(.app| AI.app)；设置窗口/工具窗口降权
+      const score = (t) => {
+        const url = String(t.url || '');
+        const title = String(t.title || '');
+        if (!/WorkBuddy( AI)?\.app/i.test(url) && !/^WorkBuddy/i.test(title)) return -1;
+        if (/windowAppId=settings|windowKind=settings|utility/i.test(url)) return 5;
+        return 10;
+      };
+      const candidates = list.filter((t) => t.type === 'page').map((t) => ({ t, s: score(t) })).filter((x) => x.s >= 0);
+      candidates.sort((a, b) => b.s - a.s);
+      return candidates.length ? candidates[0].t : null;
+    } catch (_) { return null; }
+  }
+
+  send(method, params = {}, sessionId) {
+    return new Promise((resolve, reject) => {
+      if (!this.ws || this.ws.readyState !== 1) return reject(new Error('CDP 未连接'));
+      const id = ++this.seq;
+      this.pending.set(id, { resolve, reject });
+      const msg = { id, method, params };
+      if (sessionId) msg.sessionId = sessionId;
+      this.ws.send(JSON.stringify(msg));
+      setTimeout(() => {
+        if (this.pending.has(id)) { this.pending.delete(id); reject(new Error(`CDP 超时: ${method}`)); }
+      }, 15000);
+    });
+  }
+
+  // 窗口失焦时页面 lifecycle 变 inactive，evaluate 会失效——先激活再重试一次（原版语义）
+  async sendActive(method, params = {}) {
+    try {
+      return await this.send(method, params);
+    } catch (e) {
+      if (!/inactive/i.test(String(e.message))) throw e;
+      try { await this.send('Page.setWebLifecycleState', { state: 'active' }); } catch (_) {}
+      return this.send(method, params);
+    }
+  }
+
+  async connect(target) {
+    this.targetUrl = target.url || '';
+    this.ws = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((resolve, reject) => {
+      this.ws.onopen = resolve;
+      this.ws.onerror = (e) => reject(new Error('WS 错误'));
+      setTimeout(() => reject(new Error('WS 连接超时')), 8000);
+    });
+    this.ws.onmessage = (ev) => this.onMessage(String(ev.data));
+    this.ws.onclose = () => {
+      this.connected = false; this.injected = false; this.ws = null;
+      if (!this.stopped) { this.log('连接断开，5 秒后重连'); setTimeout(() => this.start(), 5000); }
+    };
+    this.connected = true;
+    await this.send('Page.enable');
+    await this.send('Network.enable');
+    // 先隐藏官方性能浮层，再挂面板（register：预置到后续新文档，刷新/切号导航不闪现）
+    await this.hidePerfMonitor(true);
+    this.log(`已连接 target=${String(this.targetUrl).slice(0, 60)}`);
+    setTimeout(() => this.inject('connect'), 800);
+  }
+
+  onMessage(raw) {
+    let msg; try { msg = JSON.parse(raw); } catch (_) { return; }
+    if (msg.id && this.pending.has(msg.id)) {
+      const p = this.pending.get(msg.id); this.pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(msg.error.message || 'CDP error'));
+      else p.resolve(msg.result);
+      return;
+    }
+    const m = msg.method || '';
+    if (m === 'Page.loadEventFired') this.inject('page-load');
+    else if (m === 'Network.requestWillBeSent') {
+      const url = String((msg.params && msg.params.request && msg.params.request.url) || '');
+      if (API_RE.test(url)) this.onBackup('network-auth');
+    }
+  }
+
+  // 隐藏官方性能浮层（见 PERF_HIDE）：立即作用于当前文档，幂等。
+  // register=true 时同时预置到后续新文档——每个 CDP 会话只需注册一次，故仅 connect 传入。
+  async hidePerfMonitor(register = false) {
+    try {
+      await this.send('Runtime.evaluate', { expression: PERF_HIDE });
+      if (register) await this.send('Page.addScriptToEvaluateOnNewDocument', { source: PERF_HIDE });
+      return true;
+    } catch (e) { this.log(`性能浮层隐藏失败: ${e.message}`); return false; }
+  }
+
+  // 注入面板：两步（先清理旧实例再注入），带挂载校验与重试。
+  // 若页面里有陈旧代际的面板实例（旧版注入残留，其孤儿定时器会复活旧 root），
+  // 先整页 reload 根除——page-load 事件随后会重新走本方法注入全新实例。
+  async inject(reason = 'manual', attempt = 0) {
+    if (!this.connected) return false;
+    try {
+      const stale = await this.send('Runtime.evaluate', {
+        expression: `[...document.querySelectorAll('#wd-root')].some(function(r){ try { return String(r.getAttribute('data-epoch')||'') !== String(window.__wdPanelEpoch||''); } catch(_) { return false; } })`,
+        returnByValue: true,
+      });
+      if (stale && stale.result && stale.result.value === true) {
+        this.log('检测到陈旧面板实例，刷新页面根除后重新注入');
+        await this.reload();
+        return false;
+      }
+    } catch (_) {}
+    await this.hidePerfMonitor();
+    let script;
+    try { script = fs.readFileSync(PANEL_FILE, 'utf8'); } catch (e) { this.log(`面板脚本读取失败: ${e.message}`); return false; }
+    script = script
+      .replace(/__WD_API__/g, `http://127.0.0.1:${globalThis.WD_PORT || 47832}`)
+      .replace(/__WD_TOKEN__/g, String(globalThis.WD_TOKEN || ''));
+    const cleanup = `try{(window.__wdPanelCleanup||[]).forEach(function(d){try{d()}catch(e){}})}catch(e){};try{while(document.getElementById('wd-root'))document.getElementById('wd-root').remove()}catch(e){};1`;
+    try {
+      await this.sendActive('Runtime.evaluate', { expression: cleanup });
+      await this.sendActive('Runtime.evaluate', { expression: script, returnByValue: false });
+    } catch (e) { this.log(`注入失败(${reason}): ${e.message}`); return false; }
+    // 挂载校验：最多 5 次 × 350ms（要求实例唯一）
+    for (let i = 0; i < 5; i++) {
+      await sleep(350);
+      try {
+        const r = await this.send('Runtime.evaluate', { expression: `(function(){var n=document.querySelectorAll('#wd-root');return n.length===1 && !!n[0].querySelector('#wd-fab');})()`, returnByValue: true });
+        if (r && r.result && r.result.value === true) {
+          this.injected = true;
+          this.log(`面板已挂载（${reason}${attempt ? `,重试${attempt}` : ''}）`);
+          return true;
+        }
+      } catch (_) {}
+    }
+    if (attempt < 2) { await sleep(700); return this.inject(reason + '-retry', attempt + 1); }
+    this.injected = false;
+    return false;
+  }
+
+  async reload() {
+    if (!this.connected) throw new Error('CDP 未连接，无法刷新页面');
+    await this.send('Page.reload', { ignoreCache: false });
+    this.log('已触发页面刷新（使新凭据生效）');
+  }
+
+  // 官方语义的切号生效方式：导航到 renderer 入口并携带 accountSnapshot（目标账号快照），
+  // 客户端据此直接以目标身份初始化（原版 WorkDaddy 同款参数，URL 双重编码）。
+  async navigateToAccount(account) {
+    if (!this.connected) throw new Error('CDP 未连接');
+    const cur = await this.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true });
+    const href = String((cur.result && cur.result.value) || '');
+    const base = href.split('?')[0];
+    const snap = JSON.stringify(Object.assign({
+      version: 1, type: 'personal', editionType: 'free', isPro: false, isAdmin: false,
+      oneidAccountId: '', showDefaultPermission: true,
+    }, account));
+    const url = `${base}?locale=zh-CN&accountSnapshot=${encodeURIComponent(encodeURIComponent(snap))}`;
+    await this.send('Page.navigate', { url });
+    this.log('已导航至账号快照（切号免重启生效）');
+  }
+
+  // 校验 webapp 实际使用的账号身份：刷新页面并捕获 Authorization JWT 的 uid。
+  // 返回 true = 与期望 uid 一致。
+  async verifyWebappUid(expectedUid) {
+    if (!this.connected) return false;
+    try { await this.send('Network.enable'); } catch (_) {}
+    const seen = new Set();
+    const onMsg = (raw) => {
+      try {
+        const m = JSON.parse(raw);
+        if (m.method === 'Network.requestWillBeSent') {
+          const h = (m.params.request.headers || {});
+          const auth = h.Authorization || h.authorization || '';
+          if (/Bearer /.test(auth)) {
+            try {
+              const payload = JSON.parse(Buffer.from(auth.slice(7).split('.')[1], 'base64').toString('utf8'));
+              const uid = payload.uid || payload.user_id || payload.sub;
+              if (uid) seen.add(uid);
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    };
+    this.ws.addEventListener('message', onMsg);
+    try {
+      await this.send('Page.reload', { ignoreCache: false });
+      // 等待页面加载并发出认证请求（最多 30s——冷启动约 12-15s，出现期望 uid 即成功）
+      for (let i = 0; i < 40; i++) {
+        await sleep(750);
+        if (seen.has(expectedUid)) return true;
+      }
+      return false; // 有请求但 uid 不匹配 → 身份未切换
+    } finally {
+      this.ws.removeEventListener('message', onMsg);
+    }
+  }
+
+  // 强制重连（客户端重启后旧 WS 已死，状态需清零并重新探测连接 + 注入）
+  forceReconnect() {
+    this.connected = false;
+    this.injected = false;
+    try { this.ws && this.ws.close(); } catch (_) {}
+    this.ws = null;
+    this.stopped = false;
+    this.start();
+  }
+
+  // 等待真实重连 + 注入完成（最多 timeoutMs）
+  async waitInjected(timeoutMs = 60000) {
+    for (let i = 0; i < timeoutMs / 500; i++) {
+      if (this.connected && this.injected) return true;
+      await sleep(500);
+    }
+    return this.connected && this.injected;
+  }
+
+  async start() {
+    this.stopped = false;
+    for (;;) {
+      if (this.stopped) return;
+      const target = await this.probe();
+      if (target) {
+        try { await this.connect(target); return; }
+        catch (e) { this.log(`连接失败: ${e.message}`); }
+      }
+      await sleep(3000);
+    }
+  }
+
+  stop() { this.stopped = true; try { this.ws && this.ws.close(); } catch (_) {} }
+}
+
+module.exports = { CdpChannel };

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# dev.sh —— 开发运行：前台 daemon（文件变更自动重启）+ 可选拉起客户端
+# 用法:
+#   sbin/dev.sh                 # CN profile（默认端口 47832/9222）
+#   PROFILE=ai sbin/dev.sh      # AI profile（47836/9225）
+#   sbin/dev.sh --no-client     # 只跑 daemon，不动客户端
+set -uo pipefail
+DIR="$(cd "$(dirname "$0")/.." && pwd)"
+PROFILE="${PROFILE:-cn}"; NO_CLIENT="${1:-}"
+
+if [ "$PROFILE" = "ai" ]; then
+  export WD_DATA_DIR="$HOME/Library/Application Support/WorkDaddy-AI-lite"
+  export WD_AUTH_FILE="$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info"
+  export WBSWITCH_PORT=47836 WBSWITCH_CDP_PORT=9225
+  APP_BIN="/Applications/WorkBuddy AI.app/Contents/MacOS/Electron"
+else
+  export WD_DATA_DIR="$HOME/Library/Application Support/WorkDaddy"
+  export WD_AUTH_FILE="$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info"
+  export WBSWITCH_PORT=47832 WBSWITCH_CDP_PORT=9222
+  APP_BIN="/Applications/WorkBuddy.app/Contents/MacOS/Electron"
+fi
+
+echo "[dev] profile=$PROFILE api=$WBSWITCH_PORT cdp=$WBSWITCH_CDP_PORT data=$WD_DATA_DIR"
+
+if [ "$NO_CLIENT" != "--no-client" ] && ! curl -sf --max-time 1 "http://127.0.0.1:$WBSWITCH_CDP_PORT/json/version" >/dev/null 2>&1; then
+  echo "[dev] 拉起客户端（NODE_ENV=development → CDP 开放）…"
+  pkill -f "$(basename "$(dirname "$APP_BIN")")/Contents/MacOS/Electron" 2>/dev/null || true
+  sleep 1
+  NODE_ENV=development WORKBUDDY_REMOTE_DEBUGGING_PORT="$WBSWITCH_CDP_PORT" \
+    nohup "$APP_BIN" "--remote-debugging-port=$WBSWITCH_CDP_PORT" >/dev/null 2>&1 &
+fi
+
+echo "[dev] daemon 前台运行（node --watch，改动 daemon/panel 自动重启；Ctrl+C 退出）"
+exec node --watch "$DIR/daemon/daemon.js"

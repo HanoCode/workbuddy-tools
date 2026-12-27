@@ -1,0 +1,238 @@
+'use strict';
+// pool.js —— 账号池数据面：读取当前登录、字节级备份、账号列表、切换写入。
+// 安全边界：从不读取/返回任何令牌字段（$wbEncrypted 信封原样保留在备份字节中）；
+// 昵称等加密字段不解密，展示名优先取 meta.json（原版 WorkDaddy 元数据兼容）。
+const fs = require('node:fs');
+const path = require('node:path');
+const { DATA_DIR, AUTH_FILE, extensionAuth, atomicWrite, readJson, log, sha8 } = require('./core.js');
+
+const ACCOUNTS_DIR = path.join(DATA_DIR, 'accounts');
+const APPAUTH_DIR = path.join(DATA_DIR, 'appauth');
+const META_FILE = path.join(DATA_DIR, 'meta.json');
+const LOGOUT_SUFFIX = '.logout-origin.json'; // 官方登出标记相关文件（原版语义）
+
+// 应用级登录存储（5.14+ 应用把 UI 登录迁到了 ~/.workbuddy/auth/）：
+//   NODE_ENV=development 时应用读写 -dev 文件（本工具拉起客户端即此模式）。
+// 切换 UI 身份必须写这里；扩展层登录文件（extensionAuth）继续同步写以兼容插件身份。
+const APP_AUTH_DIR = process.env.WD_APP_AUTH_DIR || path.join(process.env.HOME || '/', '.workbuddy', 'auth');
+const APP_AUTH_NAME = process.env.WD_APP_AUTH_NAME || (process.env.NODE_ENV === 'development' ? 'workbuddy-desktop-dev.info' : 'workbuddy-desktop.info');
+const APP_AUTH_FILE = path.join(APP_AUTH_DIR, APP_AUTH_NAME);
+
+function metaRead() { return readJson(META_FILE, { accounts: {} }) || { accounts: {} }; }
+function metaWrite(meta) { atomicWrite(META_FILE, JSON.stringify(meta, null, 2), 0o600); }
+
+// 解析登录文件 JSON（失败返回 null；绝不抛出内容）
+function parseAuth(file) {
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; }
+}
+
+// 展示名：meta.nickname → uin 后四位 → uid 前 8 位
+function displayName(uid, meta) {
+  const m = meta && meta.accounts && meta.accounts[uid];
+  if (m && m.nickname) return m.nickname;
+  if (m && m.phone) return `账号 ${m.phone}`;
+  return `账号 ${String(uid || '').slice(0, 8) || '未知'}`;
+}
+
+// 当前登录账号：优先应用级存储（5.14+ UI 身份真源），回退扩展层文件。不返回任何令牌。
+function readCurrent() {
+  let d = parseAuth(APP_AUTH_FILE);
+  if (!d || !d.account || !d.account.uid) d = parseAuth(AUTH_FILE);
+  if (!d || !d.account || !d.account.uid) return null;
+  const meta = metaRead();
+  return {
+    uid: String(d.account.uid),
+    nickname: displayName(d.account.uid, meta),
+    uin: d.account.uin || '',
+    domain: (d.auth && d.auth.domain) || '',
+    store: (parseAuth(APP_AUTH_FILE) && (parseAuth(APP_AUTH_FILE).account || {}).uid) ? 'app' : 'extension',
+  };
+}
+
+// 备份当前登录（字节级 copy → tmp → chmod → rename；信封不解密）。
+// 双存储：扩展层文件 → accounts/<uid>.info；应用级文件 → appauth/<uid>.info（存在才备）。
+// 应用级信封与扩展层信封是不同令牌域（workbuddy.cn vs codebuddy.cn），分别保存、切换时分别写回。
+function backupCurrent(reason = 'manual') {
+  let raw;
+  try { raw = fs.readFileSync(AUTH_FILE); } catch (_) { return null; }
+  const d = parseAuth(AUTH_FILE);
+  const uid = d && d.account && d.account.uid;
+  if (!uid) { log('pool', `备份跳过：登录文件无明文 uid（${reason}）`); return null; }
+  const file = path.join(ACCOUNTS_DIR, `${uid}.info`);
+  const prev = (() => { try { return fs.readFileSync(file); } catch (_) { return null; } })();
+  if (prev && prev.equals(raw)) { touchMeta(uid, { lastSeen: Date.now() }); }
+  else {
+    atomicWrite(file, raw, 0o600);
+    touchMeta(uid, { firstSeen: (metaRead().accounts[uid] || {}).firstSeen || Date.now(), lastSeen: Date.now() });
+    log('pool', `备份完成（${reason}）uid=${uid.slice(0, 8)}… ext ${raw.length}B`);
+  }
+  // 应用级存储备份（5.14+ UI 身份真源）
+  let appSaved = false;
+  try {
+    const appRaw = fs.readFileSync(APP_AUTH_FILE);
+    const appD = parseAuth(APP_AUTH_FILE);
+    if (appD && appD.account && appD.account.uid) {
+      const appUid = String(appD.account.uid);
+      const appFile = path.join(APPAUTH_DIR, `${appUid}.info`);
+      const appPrev = (() => { try { return fs.readFileSync(appFile); } catch (_) { return null; } })();
+      if (!appPrev || !appPrev.equals(appRaw)) {
+        atomicWrite(appFile, appRaw, 0o600);
+        log('pool', `应用级备份 uid=${appUid.slice(0, 8)}… ${appRaw.length}B`);
+      }
+      touchMeta(appUid, { hasAppAuth: true, lastAppSeen: Date.now() });
+      appSaved = true;
+    }
+  } catch (e) { log('pool', `应用级备份失败: ${e.message}`); }
+  return { uid, changed: prev && prev.equals(raw) ? false : true, appSaved };
+}
+
+function touchMeta(uid, patch) {
+  const meta = metaRead();
+  meta.accounts = meta.accounts || {};
+  const cur = meta.accounts[uid] || { uid, rawUid: uid };
+  meta.accounts[uid] = Object.assign({}, cur, patch);
+  metaWrite(meta);
+}
+
+// 账号列表（基于备份目录 + meta；current 标记）
+function listAccounts() {
+  const meta = metaRead();
+  const current = readCurrent();
+  const out = [];
+  let files = [];
+  try { files = fs.readdirSync(ACCOUNTS_DIR).filter((f) => f.endsWith('.info')); } catch (_) {}
+  for (const f of files) {
+    const uid = f.slice(0, -5);
+    const d = parseAuth(path.join(ACCOUNTS_DIR, f));
+    const m = (meta.accounts || {})[uid] || {};
+    out.push({
+      id: uid,
+      uid,
+      nickname: displayName(uid, meta),
+      uin: (d && d.account && d.account.uin) || m.uin || '',
+      note: typeof m.note === 'string' ? m.note : '',
+      firstSeen: m.firstSeen || null,
+      lastSeen: m.lastSeen || null,
+      isCurrent: !!(current && current.uid === uid),
+      enabled: m.disabled !== true,
+      sticky: m.sticky === true,
+      hasAppAuth: fs.existsSync(path.join(APPAUTH_DIR, `${uid}.info`)),
+    });
+  }
+  // meta 里有而文件缺失的账号标记 missing（旧数据异常时不隐藏）
+  for (const [uid, m] of Object.entries(meta.accounts || {})) {
+    if (out.some((a) => a.uid === uid)) continue;
+    out.push({ id: uid, uid, nickname: displayName(uid, meta), uin: m.uin || '', note: typeof m.note === 'string' ? m.note : '', firstSeen: m.firstSeen || null, lastSeen: m.lastSeen || null, isCurrent: !!(current && current.uid === uid), missing: true, enabled: m.disabled !== true, sticky: m.sticky === true });
+  }
+  out.sort((a, b) => (b.isCurrent - a.isCurrent) || (b.lastSeen || 0) - (a.lastSeen || 0));
+  return out;
+}
+
+// 切换：把目标备份原字节写回官方登录位；清理登出标记；随后由调用方刷新页面使生效。
+// 防误写：目标备份必须有明文 uid 且与文件名一致（同原版 switchTo 的 identity 校验）。
+function switchAccount(id) {
+  const file = path.join(ACCOUNTS_DIR, `${String(id)}.info`);
+  const raw = (() => { try { return fs.readFileSync(file); } catch (_) { return null; } })();
+  if (!raw) return { ok: false, error: '该账号没有本地备份' };
+  const d = parseAuth(file);
+  const uid = d && d.account && d.account.uid;
+  if (!uid || uid !== id) return { ok: false, error: '备份身份校验失败，拒绝写入' };
+  const current = readCurrent();
+  if (current && current.uid === uid) return { ok: true, switched: false, reason: 'already-current', uid };
+
+  const stale = [];
+  for (const suffix of ['.logout-origin.json']) {
+    const p = AUTH_FILE + suffix;
+    try { fs.unlinkSync(p); stale.push(path.basename(p)); } catch (_) {}
+  }
+  // 先备份当前（保证可切回），再原子写入目标
+  backupCurrent('switch-before');
+  atomicWrite(AUTH_FILE, raw, 0o600);
+  // 应用级存储：目标有应用级备份才写（5.14+ UI 身份真源）；没有则标记 credentials-only。
+  // 同时写 dev 与非 dev 两个变体（客户端可能以任一模式启动：本工具拉起的是 dev 模式）。
+  let hasAppAuth = false;
+  const appSrc = path.join(APPAUTH_DIR, `${uid}.info`);
+  try {
+    const appRaw = fs.readFileSync(appSrc);
+    for (const name of ['workbuddy-desktop-dev.info', 'workbuddy-desktop.info']) {
+      atomicWrite(path.join(APP_AUTH_DIR, name), appRaw, 0o600);
+    }
+    hasAppAuth = true;
+  } catch (_) { /* 目标无应用级备份 */ }
+  touchMeta(uid, { lastSwitchAt: Date.now() });
+  log('pool', `切换写入完成 uid=${uid.slice(0, 8)}…${hasAppAuth ? '（含应用级）' : '（仅扩展层）'}${stale.length ? `（清理 ${stale.join(',')}）` : ''}`);
+  return { ok: true, switched: true, uid, nickname: displayName(uid, metaRead()), hasAppAuth };
+}
+
+// 账号池字段持久化（enabled/sticky 面板开关）
+function setAccountFlags(uid, patch) {
+  const cur = metaRead().accounts[uid] || {};
+  touchMeta(uid, patch);
+  return { ok: true, uid, ...patch };
+}
+
+// 目标账号的简要快照（供 accountSnapshot 导航；只取明文字段，不含任何令牌）
+function readBackupAccountBrief(uid) {
+  const d = parseAuth(path.join(ACCOUNTS_DIR, `${String(uid)}.info`));
+  if (!d || !d.account) return null;
+  const a = d.account;
+  return {
+    uid: a.uid,
+    nickname: typeof a.nickname === 'string' ? a.nickname : (displayName(uid, metaRead())),
+    uin: a.uin || '',
+    type: a.type || 'personal',
+    editionType: a.editionType || 'free',
+    isPro: a.isPro === true || a.isPro === 'True',
+    isAdmin: a.isAdmin === true || a.isAdmin === 'False' ? false : false,
+    enterpriseId: a.enterpriseId || '',
+  };
+}
+
+// 外部来源账号落池（OAuth 无感登录）：uid + 展示名 + 完整信封字节 → accounts/<uid>.info
+function saveExternalAccount(uid, nickname, raw) {
+  try {
+    const file = path.join(ACCOUNTS_DIR, `${String(uid)}.info`);
+    const prev = (() => { try { return fs.readFileSync(file); } catch (_) { return null; } })();
+    if (!prev || !prev.equals(raw)) atomicWrite(file, raw, 0o600);
+    touchMeta(uid, { nickname: nickname || undefined, firstSeen: (metaRead().accounts[uid] || {}).firstSeen || Date.now(), lastSeen: Date.now(), source: 'oauth' });
+    log('pool', `外部账号入池 uid=${String(uid).slice(0, 8)}… ${raw.length}B`);
+    return true;
+  } catch (e) { log('pool', `外部账号入池失败: ${e.message}`); return false; }
+}
+
+// 监听官方登录目录变化 → 触发备份（登录/切号/令牌刷新都会落文件）
+function startWatching(scheduleBackup) {
+  let timer = null;
+  const schedule = (why) => {
+    if (timer) return;
+    timer = setTimeout(() => { timer = null; scheduleBackup(why); }, 1500);
+  };
+  try {
+    fs.watch(extensionAuth, { persistent: true }, (_ev, file) => {
+      if (file && String(file).startsWith('workbuddy-desktop.info')) schedule('auth-watch');
+    });
+  } catch (e) { log('pool', `fs.watch 失败：${e.message}（已降级为轮询）`); }
+  // 兜底轮询（watch 丢失事件时仍能捕获）
+  setInterval(() => schedule('poll'), 60_000);
+  return schedule;
+}
+
+// 删除账号（防复活语义，同原版 deleteAccount）：拒绝删除当前账号；
+// 删除扩展层备份 + 应用级备份 + meta 条目（保留血缘中已复制副本的记录——副本属目标账号）。
+function deleteAccount(id) {
+  const current = readCurrent();
+  if (current && current.uid === id) return { ok: false, error: '不能删除当前登录账号（请先切换到其他账号）' };
+  const removed = [];
+  for (const f of [path.join(ACCOUNTS_DIR, `${id}.info`), path.join(APPAUTH_DIR, `${id}.info`)]) {
+    try { fs.unlinkSync(f); removed.push(path.basename(f)); } catch (_) {}
+  }
+  const meta = metaRead();
+  if (meta.accounts && meta.accounts[id]) {
+    delete meta.accounts[id];
+    metaWrite(meta);
+  }
+  log('pool', `账号已删除 uid=${String(id).slice(0, 8)}…（${removed.length} 个文件）`);
+  return { ok: true, removed };
+}
+
+module.exports = { ACCOUNTS_DIR, APPAUTH_DIR, APP_AUTH_DIR, APP_AUTH_NAME, APP_AUTH_FILE, readCurrent, backupCurrent, listAccounts, switchAccount, deleteAccount, readBackupAccountBrief, saveExternalAccount, setAccountFlags, startWatching, displayName };

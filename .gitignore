@@ -1,0 +1,16 @@
+# 系统与本地环境
+.DS_Store
+.zcode/
+
+# 运行/构建产物
+node_modules/
+dist/
+*.log
+*.pid
+
+# 会话记忆（工具自身写入 repo 的杂项）
+.workbuddy/
+
+# 参考快照与开发预览（体积大/临时性）
+temp/workdaddy-orig/
+temp/panel-preview/
