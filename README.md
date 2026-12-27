@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > 把号池管理从「反复点、手动记」变成「一个面板、一套本地服务」。
-> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.3.0 | AGPL-3.0
+> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.3.1 | macOS / Windows / Linux | AGPL-3.0
 
 [English](./README.en.md) · [LICENSE](./LICENSE) · [完整控制台](http://127.0.0.1:47832/console)
 
@@ -31,7 +31,8 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 ![WorkBuddy Tools 架构](./docs/assets/architecture.png)
 
 - `channels/cdp.js`：探测调试端口、注入与补注面板、挂载自愈；顺手隐藏官方 dev 模式的性能浮层。
-- `platform-paths.js`：macOS / Windows / Linux 路径解析的唯一来源。
+- `platform-paths.js`：macOS / Windows / Linux 路径解析的唯一来源（应用支持根、扩展数据根、登录凭据、客户端可执行文件候选）。
+- `bin/wdctl.js`：三平台统一启停入口；daemon 启动后由 `boot-client.js` 自动完成客户端拉起与面板注入。
 - `adapter.js`：官方端点集中登记（主前缀 + 备用前缀双兜底），输出能力矩阵 `GET /api/capabilities`。
 - `verify.js`：不把单个 HTTP 200 当成功，签到/领奖/兑换/活跃均做服务端回读确认（`CLAIMED / ALREADY / PENDING / UNVERIFIED …`）。
 - `pool-select.js`：加权选号、积分保底、冷却熔断、分组筛选、多时点调度与随机抖动。
@@ -80,22 +81,43 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 
 ---
 
-## 五、快速开始（macOS，Node ≥ 22）
+## 五、快速开始（macOS / Windows / Linux，Node ≥ 22）
+
+| 平台 | 启动 | 停止 | 产物 |
+|---|---|---|---|
+| macOS | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-darwin.zip` |
+| Windows | 双击 `Start-WorkBuddy-Tools.cmd` | 双击 `Stop-WorkBuddy-Tools.cmd` | `WorkBuddy-Tools-<v>-win64.zip` |
+| Linux | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-linux.zip` |
+
+三个包内容一致（纯 Node 源码，零第三方依赖），仅根入口按平台不同；每个包均附 `.sha256`。Windows 的 `.cmd` 为纯 CRLF、纯 ASCII，优先使用 WorkBuddy 自带 Node，其次 PATH 上的 `node`，找不到会明确提示。
+
+统一入口（三平台通用，`node bin/wdctl.js` 的包装）：
 
 ```bash
-bash scripts/relaunch-with-cdp.sh                 # 启动 daemon + 注入面板
-PROFILE=ai bash scripts/relaunch-with-cdp.sh      # WorkBuddy AI 实例
-bash scripts/stop.sh                              # 停止 daemon 并恢复普通模式客户端
+sh scripts/wdctl.sh start                 # 启动 daemon + 注入面板
+sh scripts/wdctl.sh start --profile=ai   # WorkBuddy AI 实例（47836 / 9225）
+sh scripts/wdctl.sh stop                 # 停止 daemon 并恢复普通模式客户端
+sh scripts/wdctl.sh status               # 平台 / 端口 / 注入 / 数据目录
+sh scripts/wdctl.sh dev                  # 开发模式（--watch 自动重启）
+sh scripts/wdctl.sh watchdog start|stop|status   # 守护：异常退出指数退避重启
 
-sbin/dev.sh        # 开发模式（--watch 自动重启）
-sbin/watchdog.sh start|stop|status  # 守护：异常退出指数退避重启
-sbin/pack.sh       # 打包 dist/WorkBuddy-Tools-<v>-darwin.zip + SHA-256
-sbin/release.sh    # 发布 tag + GitHub Release
-npm test           # 离线单元测试（13 组，临时目录合成数据）
+bash scripts/relaunch-with-cdp.sh       # macOS 原有入口（仍可用）
+sbin/pack.sh       # 打包三平台 zip + 各自 SHA-256
+sbin/release.sh    # 发布 tag + GitHub Release（上传全部平台资产）
+npm test           # 离线单元测试（15 组，临时目录合成数据）
 ```
 
 状态页：`http://127.0.0.1:47832/console`
-数据目录：`~/Library/Application Support/WorkDaddy`（沿用原 WorkDaddy，旧备份零迁移可用）。
+
+三平台数据根（与官方客户端布局对齐，由 `platform-paths.js` 统一解析）：
+
+| 用途 | macOS | Windows | Linux |
+|---|---|---|---|
+| 应用支持根（工具数据） | `~/Library/Application Support` | `%APPDATA%` | `$XDG_CONFIG_HOME`（`~/.config`） |
+| 扩展数据根（登录凭据） | 同应用支持根 | `%LOCALAPPDATA%` | `$XDG_DATA_HOME`（`~/.local/share`） |
+| 登录凭据 | `<扩展数据根>/CodeBuddyExtension/Data/Public/auth/<id>.info` | 同左 | 同左 |
+
+工具数据落在 `<应用支持根>/WorkDaddy`（沿用原 WorkDaddy，旧备份零迁移可用）；AI 实例为 `WorkDaddy-AI-lite`。
 
 > 窗口里出现 `CPU / Memory / FPS` 浮层？那是官方 dev 模式指示器，与「CDP 端口不被剥离」共用 `NODE_ENV=development` 开关，无法只留其一；daemon 连接后仅以样式隐藏。
 
@@ -106,7 +128,7 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 | 客户端 | 版本 | 面板注入 | 说明 |
 |---|---|---|---|
 | WorkBuddy CN | 5.14.1 | ❌ 被 strip | 自动备份、切换、`/console` 照常 |
-| WorkBuddy AI | 5.11.7 | ✅ 正常 | `PROFILE=ai bash scripts/relaunch-with-cdp.sh` |
+| WorkBuddy AI | 5.11.7 | ✅ 正常 | `sh scripts/wdctl.sh start --profile=ai` |
 
 ---
 
@@ -134,8 +156,11 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 
 ```bash
 curl -s http://127.0.0.1:47832/api/ping   # 无响应即 daemon 未运行
-sbin/watchdog.sh start                     # 拉起 watchdog → daemon
+sh scripts/wdctl.sh start                  # 三平台通用：拉起 daemon → 注入面板
+sh scripts/wdctl.sh watchdog start         # 或拉起 watchdog → daemon
+# macOS 自启（launchd）排障：
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.plist
+# Windows 自启由 /api/autostart 登记计划任务；Linux 由 systemd user unit 管理
 ```
 
 面板断连后自动退避重连（2s→20s），daemon 恢复无需刷新页面。

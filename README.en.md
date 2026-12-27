@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > Turn multi-account upkeep from endless clicking into one floating panel backed by one local service.
-> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.3.0 | AGPL-3.0
+> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.3.1 | macOS / Windows / Linux | AGPL-3.0
 
 [简体中文](./README.md) · [LICENSE](./LICENSE) · [Full Console](http://127.0.0.1:47832/console)
 
@@ -31,7 +31,8 @@ WorkBuddy Tools takes a deliberately narrow path: **it never modifies official c
 ![WorkBuddy Tools architecture](./docs/assets/architecture.png)
 
 - `channels/cdp.js`: debug-port probe, panel injection / re-injection, mount self-healing; hides the official dev-mode performance overlay via CSS only.
-- `platform-paths.js`: single source of truth for macOS / Windows / Linux paths.
+- `platform-paths.js`: single source of truth for macOS / Windows / Linux paths (app-support root, extension data root, login credentials, client binary candidates).
+- `bin/wdctl.js`: unified cross-platform lifecycle entry; `boot-client.js` handles client launch and panel injection once the daemon boots.
 - `adapter.js`: centralized official endpoints (primary + fallback prefix) and capability matrix `GET /api/capabilities`.
 - `verify.js`: never trusts a bare HTTP 200 — check-in, claim, redeem and activity are confirmed by reading back server state (`CLAIMED / ALREADY / PENDING / UNVERIFIED …`).
 - `pool-select.js`: weighted selection, credit floor, cooldowns / circuit breaking, group filtering, multi-slot schedules with jitter.
@@ -80,22 +81,43 @@ CLI included: `npm run cli -- status|accounts|credits|limits|checkin|sweep|switc
 
 ---
 
-## 5. Quick start (macOS, Node ≥ 22)
+## 5. Quick start (macOS / Windows / Linux, Node ≥ 22)
+
+| Platform | Start | Stop | Artifact |
+|---|---|---|---|
+| macOS | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-darwin.zip` |
+| Windows | double-click `Start-WorkBuddy-Tools.cmd` | double-click `Stop-WorkBuddy-Tools.cmd` | `WorkBuddy-Tools-<v>-win64.zip` |
+| Linux | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-linux.zip` |
+
+All three archives contain the same pure-Node source (zero third-party dependencies); only the root launchers differ, and each ships a `.sha256`. The Windows `.cmd` files are pure CRLF / ASCII, preferring WorkBuddy's bundled Node runtime, then `node` on PATH, with a clear error if neither exists.
+
+Unified entry (works on all platforms, wraps `node bin/wdctl.js`):
 
 ```bash
-bash scripts/relaunch-with-cdp.sh                 # start daemon + inject panel
-PROFILE=ai bash scripts/relaunch-with-cdp.sh      # WorkBuddy AI instance
-bash scripts/stop.sh                              # stop daemon and relaunch client in normal mode
+sh scripts/wdctl.sh start                 # start daemon + inject panel
+sh scripts/wdctl.sh start --profile=ai   # WorkBuddy AI instance (47836 / 9225)
+sh scripts/wdctl.sh stop                 # stop daemon and relaunch client in normal mode
+sh scripts/wdctl.sh status               # platform / ports / injection / data dir
+sh scripts/wdctl.sh dev                  # development mode (--watch auto restart)
+sh scripts/wdctl.sh watchdog start|stop|status   # watchdog: exponential-backoff restart
 
-sbin/dev.sh        # development mode (--watch auto restart)
-sbin/watchdog.sh start|stop|status  # watchdog: exponential-backoff restart
-sbin/pack.sh       # package dist/WorkBuddy-Tools-<v>-darwin.zip + SHA-256
-sbin/release.sh    # tag + GitHub Release
-npm test           # offline unit tests (13 suites, synthetic temp data)
+bash scripts/relaunch-with-cdp.sh       # legacy macOS entry (still supported)
+sbin/pack.sh       # package three platform zips + individual SHA-256
+sbin/release.sh    # tag + GitHub Release (uploads every platform asset)
+npm test           # offline unit tests (15 suites, synthetic temp data)
 ```
 
 Console: `http://127.0.0.1:47832/console`
-Data directory: `~/Library/Application Support/WorkDaddy` (shared with original WorkDaddy; existing backups work without migration).
+
+Platform data roots (aligned with the official client layout, resolved by `platform-paths.js`):
+
+| Purpose | macOS | Windows | Linux |
+|---|---|---|---|
+| App-support root (tool data) | `~/Library/Application Support` | `%APPDATA%` | `$XDG_CONFIG_HOME` (`~/.config`) |
+| Extension data root (credentials) | same as app support | `%LOCALAPPDATA%` | `$XDG_DATA_HOME` (`~/.local/share`) |
+| Login file | `<extension root>/CodeBuddyExtension/Data/Public/auth/<id>.info` | same | same |
+
+Tool data lives in `<app-support root>/WorkDaddy` (shared with original WorkDaddy; existing backups work without migration); the AI instance uses `WorkDaddy-AI-lite`.
 
 > Seeing a `CPU / Memory / FPS` overlay? It is the official dev-mode indicator, tied to the same `NODE_ENV=development` switch that keeps the CDP port from being stripped. The daemon hides it with CSS only.
 
@@ -106,7 +128,7 @@ WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches ea
 | Client | Version | Panel injection | Notes |
 |---|---|---|---|
 | WorkBuddy CN | 5.14.1 | ❌ stripped | Auto backup, switching and `/console` still work |
-| WorkBuddy AI | 5.11.7 | ✅ working | `PROFILE=ai bash scripts/relaunch-with-cdp.sh` |
+| WorkBuddy AI | 5.11.7 | ✅ working | `sh scripts/wdctl.sh start --profile=ai` |
 
 ---
 
@@ -134,8 +156,11 @@ WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches ea
 
 ```bash
 curl -s http://127.0.0.1:47832/api/ping   # no response means daemon is down
-sbin/watchdog.sh start                     # start watchdog → daemon
+sh scripts/wdctl.sh start                  # all platforms: daemon → panel injection
+sh scripts/wdctl.sh watchdog start         # or start watchdog → daemon
+# macOS launchd autostart troubleshooting:
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.plist
+# Windows autostart uses a scheduled task; Linux uses a systemd user unit
 ```
 
 The panel retries with backoff (2s→20s); once the daemon is back, no page refresh is needed.

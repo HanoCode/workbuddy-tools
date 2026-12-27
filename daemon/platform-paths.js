@@ -18,21 +18,27 @@ const AUTH_NAMES = {
   'codebuddy-ai': 'codebuddy-desktop-ai.info',
 };
 
-function homeDir() {
-  return process.env.HOME || (IS_WIN ? (process.env.USERPROFILE || os.homedir()) : os.homedir());
+function homeDir(platform = process.platform) {
+  if (platform === 'win32') return process.env.USERPROFILE || os.homedir();
+  return process.env.HOME || os.homedir();
 }
-function appSupport() {
-  return IS_WIN
-    ? (process.env.APPDATA || path.join(homeDir(), 'AppData', 'Roaming'))
-    : IS_LINUX
-      ? (process.env.XDG_CONFIG_HOME || path.join(homeDir(), '.config'))
-      : path.join(homeDir(), 'Library', 'Application Support');
+function appSupport(platform = process.platform) {
+  if (platform === 'win32') return process.env.APPDATA || path.join(homeDir(platform), 'AppData', 'Roaming');
+  if (platform === 'linux') return process.env.XDG_CONFIG_HOME || path.join(homeDir(platform), '.config');
+  return path.join(homeDir(platform), 'Library', 'Application Support');
+}
+// 扩展数据根（CodeBuddyExtension 登录凭据所在）：Windows 为 %LOCALAPPDATA%，
+// Linux 为 $XDG_DATA_HOME，macOS 与应用支持根相同。与参考实现 scripts/platform.js 对齐。
+function dataSupport(platform = process.platform) {
+  if (platform === 'win32') return process.env.LOCALAPPDATA || path.join(homeDir(platform), 'AppData', 'Local');
+  if (platform === 'linux') return process.env.XDG_DATA_HOME || path.join(homeDir(platform), '.local', 'share');
+  return appSupport(platform);
 }
 function wbRoot() { return process.env.WD_WB_ROOT || path.join(homeDir(), '.workbuddy'); }
 function projectsDir() { return path.join(wbRoot(), 'projects'); }
 function dbFile() { return path.join(wbRoot(), 'workbuddy.db'); }
 function modelsFile() { return process.env.WD_MODELS_FILE || path.join(wbRoot(), 'models.json'); }
-function extensionAuth() { return path.join(appSupport(), 'CodeBuddyExtension', 'Data', 'Public', 'auth'); }
+function extensionAuth(platform = process.platform) { return path.join(dataSupport(platform), 'CodeBuddyExtension', 'Data', 'Public', 'auth'); }
 function appAuthDir() { return process.env.WD_APP_AUTH_DIR || path.join(wbRoot(), 'auth'); }
 function appAuthName() {
   return process.env.WD_APP_AUTH_NAME || (process.env.NODE_ENV === 'development' ? 'workbuddy-desktop-dev.info' : 'workbuddy-desktop.info');
@@ -113,7 +119,7 @@ function openExternal(url) {
 
 module.exports = {
   IS_MAC, IS_WIN, IS_LINUX, openExternal,
-  homeDir, appSupport, wbRoot, projectsDir, dbFile, modelsFile,
+  homeDir, appSupport, dataSupport, wbRoot, projectsDir, dbFile, modelsFile,
   extensionAuth, appAuthDir, appAuthName, appAuthFile, appAuthVariants,
   AUTH_NAMES, authNameFor, authFileFor, authCandidates, resolveAuthFile,
   appBinCandidates, dataDirFor,

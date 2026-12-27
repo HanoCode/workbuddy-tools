@@ -463,7 +463,7 @@ function loadFreeQuota(force) {
   if (state.freeQuotaFlight) return state.freeQuotaFlight;
   if (!force && state.freeQuota) return Promise.resolve(state.freeQuota);
   state.freeQuotaFlight = (force
-    ? api('/api/free-quota/refresh', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
+    ? api('/api/free-quota/refresh', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"refresh":true}' })
     : api('/api/free-quota'))
     .then(function(d){ state.freeQuota = d; state.freeQuotaFlight = null; return d; },
           function(){ state.freeQuotaFlight = null; return state.freeQuota || null; });
@@ -1136,7 +1136,8 @@ function renderSystem(){
       '<span class="ctl"><span class="tag ' + (i.status === 'ok' ? 't-ok' : i.status === 'down' ? 't-err' : 't-warn') + '">' + esc(i.status) + '</span></span></div>';
   }).join('') : '<div class="hint" style="padding:10px">能力自检不可用</div>';
   var tkSum = tk.summary || {};
-  var kaToday = ka.today || [];
+  // /api/growth/keepalive/status 的 today 是 { uid: {active,...} } 对象，不是数组
+  var kaToday = Array.isArray(ka.today) ? ka.today : Object.values(ka.today || {});
   var kaActive = kaToday.filter(function(x){ return x.active === true; }).length;
   var rlHtml = (rl.items || []).slice(0, 8).map(function(r){
     var when = r.resetAt ? fmtTime(r.resetAt) : '未知';
@@ -1147,7 +1148,7 @@ function renderSystem(){
   }).join('');
   var appHtml = (apps.apps || []).map(function(a){
     var cur = (apps.targets || {})[a.profile] || a.bin || '';
-    return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(a.label || a.profile) + '</b><span class="d">' + esc(cur) + '</span></span>' +
+    return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(a.name || a.label || a.profile) + '</b><span class="d">' + esc(cur) + '</span></span>' +
       '<span class="ctl"><span class="tag ' + (a.installed ? 't-ok' : 't-warn') + '">' + (a.installed ? '已发现' : '未安装') + '</span></span></div>';
   }).join('');
   bodyEl.innerHTML =
@@ -1176,16 +1177,16 @@ function renderSystem(){
     '</div>' +
     '<div class="sh" style="margin:13px 2px 8px">客户端路径 / 个性化跟随</div>' +
     '<div class="group set">' + (appHtml || '<div class="hint" style="padding:10px">未发现客户端</div>') +
-      sysRow('个性化跟随', '布局 ' + esc(persona.layout || '?') + ' · 快照 ' + (persona.snapshots || 0),
+      sysRow('个性化跟随', '布局 ' + esc(persona.layout || '?') + ' · 快照 ' + (Array.isArray(persona.snapshots) ? persona.snapshots.length : (Number(persona.snapshots) || 0)),
         { text: persona.follow ? '开启' : '关闭', cls: persona.follow ? 't-ok' : '' }, '个性化:' + (persona.follow ? '关闭' : '开启')) +
     '</div>' +
     '<div class="sh" style="margin:13px 2px 8px">备份回收 / 会话维护</div>' +
     '<div class="group set">' +
       sysRow('会话备份体积', (hk.sessions || 0) + ' 个会话 · ' + (hk.totalBytes ? (hk.totalBytes / 1073741824).toFixed(2) + ' GB' : '0') + ' / 上限 ' + ((hk.limitBytes || 0) / 1073741824).toFixed(0) + ' GB',
         { text: hk.totalBytes > hk.limitBytes ? '超上限' : '正常', cls: hk.totalBytes > hk.limitBytes ? 't-warn' : 't-ok' }, '回收备份') +
-      sysRow('副本体检', '共 ' + (ins.total || 0) + ' · 正常 ' + (ins.okCount || 0) + ' · 异常 ' + ((ins.items || []).length),
+      sysRow('副本体检', '共 ' + (ins.total || 0) + ' · 正常 ' + (ins.okCount || 0) + ' · 异常 ' + ((ins.items || []).length) + (ins.truncated ? ' · 巡检未全覆盖，刷新补全' : ''),
         { text: (ins.items || []).length ? '需修复' : '正常', cls: (ins.items || []).length ? 't-warn' : 't-ok' }, (ins.items || []).length ? '修复副本' : '') +
-      sysRow('工作目录 / 脏索引', '脏索引 ' + (dirty.total || 0) + ' · 置顶待同步 ' + ((pins.pending || []).length),
+      sysRow('工作目录 / 脏索引', '脏索引 ' + (dirty.total || 0) + ' · 置顶待同步 ' + (Array.isArray(pins.pending) ? pins.pending.length : Object.values(pins.pending || {}).reduce(function(n, v){ return n + (Number(v) || 0); }, 0)),
         { text: '维护', cls: 't-ok' }, '目录修复') +
       sysRow('置顶同步', (pins.note || '').slice(0, 60), null, '置顶同步') +
     '</div>' +

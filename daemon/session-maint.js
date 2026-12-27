@@ -241,25 +241,49 @@ function repairMissingWorkspaceDirsInner({ dryRun = false, limit = 2000 } = {}) 
 }
 
 // ---------------- 4) 副本冲突修复 ----------------
-function findJsonl(sessionId) {
+// jsonl 索引：一次遍历 projects 子目录建立 sessionId → {slug,file}；短 TTL 缓存，
+// 避免每个副本都全目录 stat（3322 副本 × 148 目录 ≈ 49 万次 existsSync，实测 40s+）
+let jsonlIdxCache = null, jsonlIdxAt = 0;
+function invalidateJsonlIndex() { jsonlIdxCache = null; jsonlIdxAt = 0; }
+function jsonlIndex() {
+  const now = Date.now();
+  if (jsonlIdxCache && now - jsonlIdxAt < 2000) return jsonlIdxCache;
+  const idx = new Map();
   try {
     for (const e of fs.readdirSync(PROJECTS_DIR, { withFileTypes: true })) {
       if (!e.isDirectory() || e.isSymbolicLink()) continue;
-      const f = path.join(PROJECTS_DIR, e.name, sessionId + '.jsonl');
-      if (fs.existsSync(f)) return { slug: e.name, file: f };
+      const dir = path.join(PROJECTS_DIR, e.name);
+      try {
+        for (const f of fs.readdirSync(dir)) {
+          if (!f.endsWith('.jsonl')) continue;
+          const id = f.slice(0, -6);
+          if (!idx.has(id)) idx.set(id, { slug: e.name, file: path.join(dir, f) });
+        }
+      } catch (_) {}
     }
   } catch (_) {}
-  return null;
+  jsonlIdxCache = idx; jsonlIdxAt = now;
+  return idx;
 }
+function findJsonl(sessionId) { return jsonlIndex().get(sessionId) || null; }
+
+// 内容检查按 (size, mtimeMs) 缓存：副本 jsonl 合计近 10GB，逐行 JSON.parse 不能每次巡检都重做
+const COPY_CHECK_CACHE = new Map();
 function countMessages(file) {
+  let st;
+  try { st = fs.statSync(file); } catch (_) { return { messages: 0, bad: 0 }; }
+  const hit = COPY_CHECK_CACHE.get(file);
+  if (hit && hit.size === st.size && hit.mtimeMs === st.mtimeMs) return { messages: hit.messages, bad: hit.bad };
+  let n = 0, bad = 0;
   try {
-    let n = 0, bad = 0;
     for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
       if (!line.trim()) continue;
       try { const o = JSON.parse(line); if (o && o.type === 'message') n++; } catch (_) { bad++; }
     }
-    return { messages: n, bad };
   } catch (_) { return { messages: 0, bad: 0 }; }
+  if (COPY_CHECK_CACHE.size > 20000) COPY_CHECK_CACHE.clear();
+  COPY_CHECK_CACHE.set(file, { size: st.size, mtimeMs: st.mtimeMs, messages: n, bad });
+  return { messages: n, bad };
 }
 
 function listCopyTriples() {
@@ -272,7 +296,11 @@ function listCopyTriples() {
   return out;
 }
 
-function inspectCopies() {
+function inspectCopies(opts = {}) {
+  // 限时预算：同步扫描不能长时间卡住 daemon 事件循环；未检查的副本下次调用继续补全
+  const maxMs = Number.isFinite(opts.maxMs) ? opts.maxMs : 4000;
+  const t0 = Date.now();
+  let truncated = false;
   const triples = listCopyTriples();
   const rows = new Map();
   let db = null;
@@ -290,12 +318,15 @@ function inspectCopies() {
     else if (row && !hit) status = 'missing-jsonl';
     else if (!row && hit) status = 'orphan-jsonl';
     else if (row && row.user_id !== t.targetUid) status = 'owner-mismatch';
-    else if (hit) { const c = countMessages(hit.file); if (c.messages === 0) status = 'empty'; else if (c.bad > 0) status = 'corrupt'; }
+    else if (hit) {
+      if (Date.now() - t0 > maxMs) truncated = true;
+      else { const c = countMessages(hit.file); if (c.messages === 0) status = 'empty'; else if (c.bad > 0) status = 'corrupt'; }
+    }
     return { ...t, title: row ? String(row.title || '').slice(0, 30) : '', status };
   });
   const summary = {};
   for (const i of items) summary[i.status] = (summary[i.status] || 0) + 1;
-  return { total: items.length, summary, items: items.filter((i) => i.status !== 'ok').slice(0, 100), okCount: summary.ok || 0 };
+  return { total: items.length, summary, items: items.filter((i) => i.status !== 'ok').slice(0, 100), okCount: summary.ok || 0, truncated };
 }
 
 function rebuildCopyFromSource(triple, sourceText) {
@@ -312,6 +343,7 @@ function rebuildCopyFromSource(triple, sourceText) {
     try { const o = JSON.parse(l); if (typeof o.sessionId === 'string') o.sessionId = triple.newId; return JSON.stringify(o); } catch (_) { return l; }
   });
   atomicWrite(dest, lines.join('\n') + '\n', 0o644);
+  invalidateJsonlIndex();
   // 附件目录补齐
   const src = findJsonl(triple.sourceId);
   if (src) {
@@ -325,7 +357,8 @@ function rebuildCopyFromSource(triple, sourceText) {
 // 修复副本：重建缺失/空/损坏的 jsonl；孤儿文件移到备份区并从血缘摘除；仅报告不自动修 owner-mismatch/gone
 function repairCopies(opts = {}) { return withUidLock('#store', () => repairCopiesInner(opts)); }
 function repairCopiesInner({ dryRun = false } = {}) {
-  const ins = inspectCopies();
+  // 修复巡检同样要限时：同步扫描不能长时间卡住 daemon 事件循环；缓存逐步累积，重复执行即可补全
+  const ins = inspectCopies({ maxMs: 10000 });
   const out = { dryRun, total: ins.total, checked: ins.total, repaired: [], reported: [] };
   const triples = listCopyTriples();
   const lineage = readJson(KEEP_FILE, {}) || {};
@@ -355,6 +388,7 @@ function repairCopiesInner({ dryRun = false } = {}) {
     }
   }
   if (lineageChanged) atomicWrite(KEEP_FILE, JSON.stringify(lineage), 0o600);
+  if (ins.truncated) out.note = '巡检未全覆盖（限时预算），可再次执行以补全';
   if (out.repaired.length && !dryRun) log('repair', `副本修复：${out.repaired.map((x) => x.action).join(', ')}`);
   return { ok: true, ...out };
 }

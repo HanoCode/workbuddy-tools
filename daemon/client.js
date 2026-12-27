@@ -28,12 +28,12 @@ function running(bin) {
   if (!bin) return false;
   try {
     if (IS_WIN) {
-      // 同步入口沿用：Windows 侧由 quitClient 内部做异步精确判定
-      require('node:child_process').execFileSync('powershell.exe',
+      // 必须检查输出：powershell 无匹配进程时同样以 0 退出，仅凭退出码会误判为「在运行」
+      const out = require('node:child_process').execFileSync('powershell.exe',
         ['-NoProfile', '-NonInteractive', '-Command',
           `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${String(bin).replace(/'/g, "''")}' } | Select-Object -ExpandProperty ProcessId`],
-        { timeout: 8000, stdio: 'ignore' });
-      return true;
+        { timeout: 8000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      return /\d/.test(String(out || ''));
     }
     require('node:child_process').execFileSync(IS_MAC ? 'pgrep' : 'pgrep', ['-f', bin], { timeout: 5000, stdio: 'ignore' });
     return true;

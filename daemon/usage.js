@@ -208,7 +208,7 @@ async function scanTokens({ days = 7, from, until, uid, maxMs = 8000, maxFiles =
   cleanCache();
   saveCache();
   total.total = total.input + total.output + total.cacheWrite;
-  const arr = (m) => [...m.values()].sort((a, b) => (b.input + b.output + b.cacheWrite) - (a.input + a.output + a.cacheWrite));
+  const arr = (m) => [...m.values()].map((x) => ({ ...x, total: x.input + x.output + x.cacheWrite })).sort((a, b) => b.total - a.total);
   return {
     range: { from: lower, until: upper, days: Math.max(1, Math.ceil((upper - lower) / 86400000)) },
     total, byDay: arr(byDay).sort((a, b) => String(b.key).localeCompare(String(a.key))), byModel: arr(byModel), byAccount: arr(byAccount),

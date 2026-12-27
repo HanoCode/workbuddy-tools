@@ -467,3 +467,51 @@ test('boot-client: inspectClientProcess 对不存在路径返回未运行', asyn
   const st = await bootClient.inspectClientProcess('/nonexistent-wd-test/Electron');
   assert.deepStrictEqual(st, { running: false, hasCdpArg: false });
 });
+
+test('platform-paths: 三平台应用支持根 / 扩展数据根 / 登录凭据目录', () => {
+  const pp = require('../daemon/platform-paths.js');
+  const saved = {};
+  const keys = ['HOME', 'USERPROFILE', 'APPDATA', 'LOCALAPPDATA', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME'];
+  for (const k of keys) saved[k] = process.env[k];
+  try {
+    process.env.HOME = path.join(TMP, 'fakehome');
+    process.env.USERPROFILE = path.join(TMP, 'fakehome', 'win');
+    process.env.APPDATA = path.join(process.env.USERPROFILE, 'AppData', 'Roaming');
+    process.env.LOCALAPPDATA = path.join(process.env.USERPROFILE, 'AppData', 'Local');
+    process.env.XDG_CONFIG_HOME = path.join(process.env.HOME, '.config');
+    process.env.XDG_DATA_HOME = path.join(process.env.HOME, '.local', 'share');
+    assert.strictEqual(pp.appSupport('darwin'), path.join(process.env.HOME, 'Library', 'Application Support'));
+    assert.strictEqual(pp.dataSupport('darwin'), pp.appSupport('darwin'));
+    assert.strictEqual(pp.appSupport('win32'), process.env.APPDATA);
+    assert.strictEqual(pp.dataSupport('win32'), process.env.LOCALAPPDATA);
+    assert.strictEqual(pp.appSupport('linux'), process.env.XDG_CONFIG_HOME);
+    assert.strictEqual(pp.dataSupport('linux'), process.env.XDG_DATA_HOME);
+    const suffix = path.join('CodeBuddyExtension', 'Data', 'Public', 'auth');
+    assert.strictEqual(pp.extensionAuth('win32'), path.join(process.env.LOCALAPPDATA, suffix));
+    assert.strictEqual(pp.extensionAuth('linux'), path.join(process.env.XDG_DATA_HOME, suffix));
+    assert.strictEqual(pp.extensionAuth('darwin'), path.join(pp.appSupport('darwin'), suffix));
+  } finally {
+    for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  }
+});
+
+test('wdctl: resolveConfig 的 profile / 端口 / 环境变量优先级', () => {
+  const { resolveConfig, nodeFlags } = require('../bin/wdctl.js');
+  const cn = resolveConfig({ env: {}, argv: [] });
+  assert.strictEqual(cn.profile, 'cn');
+  assert.strictEqual(cn.profileKey, 'workbuddy-cn');
+  assert.strictEqual(cn.port, 47832);
+  assert.strictEqual(cn.cdpPort, 9222);
+  const ai = resolveConfig({ env: { PROFILE: 'ai' }, argv: [] });
+  assert.strictEqual(ai.profile, 'ai');
+  assert.strictEqual(ai.port, 47836);
+  assert.strictEqual(ai.cdpPort, 9225);
+  const override = resolveConfig({ env: { PROFILE: 'ai' }, argv: ['--profile=cn', 'status'] });
+  assert.strictEqual(override.profile, 'cn');
+  const custom = resolveConfig({ env: { WD_DATA_DIR: path.join(TMP, 'custom'), WD_AUTH_FILE: path.join(TMP, 'a.info'), WBSWITCH_PORT: '50000' }, argv: [] });
+  assert.strictEqual(custom.dataDir, path.join(TMP, 'custom'));
+  assert.strictEqual(custom.authFile, path.join(TMP, 'a.info'));
+  assert.strictEqual(custom.port, 50000);
+  assert.strictEqual(custom.lockFile, path.join(TMP, 'custom', 'daemon.lock'));
+  assert.ok(Array.isArray(nodeFlags()));
+});

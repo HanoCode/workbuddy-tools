@@ -1,12 +1,15 @@
 {
   "name": "workbuddy-tools",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "WorkBuddy Tools —— WorkBuddy 号池管理工具（账号池 · 会话保留 · 自动签到 · 外部模型）。CDP 注入仅承载 UI 面板，功能全部由本地 daemon 完成。",
   "private": true,
   "license": "AGPL-3.0-or-later",
   "engines": { "node": ">=22" },
   "scripts": {
     "start": "node daemon/daemon.js",
+    "launch": "node bin/wdctl.js start",
+    "launch:stop": "node bin/wdctl.js stop",
+    "status": "node bin/wdctl.js status",
     "relaunch": "bash scripts/relaunch-with-cdp.sh",
     "stop": "bash scripts/stop.sh",
     "cli": "node bin/wd.js",

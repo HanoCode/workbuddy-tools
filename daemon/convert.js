@@ -7,12 +7,14 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { log, atomicWrite } = require('./core.js');
+const pp = require('./platform-paths.js');
 const pool = require('./pool.js');
 const keyring = require('./keyring.js');
 
-const APP_AUTH_DIR = process.env.WD_APP_AUTH_DIR || path.join(process.env.HOME || '/', '.workbuddy', 'auth');
-const APP_AUTH_NAME = process.env.WD_APP_AUTH_NAME || (process.env.NODE_ENV === 'development' ? 'workbuddy-desktop-dev.info' : 'workbuddy-desktop.info');
-const APP_AUTH_FILE = path.join(APP_AUTH_DIR, APP_AUTH_NAME);
+// 应用级凭据路径统一由 platform-paths 解析（Windows 无 HOME，旧写法会落到 /.workbuddy/auth）
+const APP_AUTH_DIR = pp.appAuthDir();
+const APP_AUTH_NAME = pp.appAuthName();
+const APP_AUTH_FILE = pp.appAuthFile();
 
 function isEnv(v) { return !!v && typeof v === 'object' && v.$wbEncrypted === 1 && typeof v.envelope === 'string'; }
 

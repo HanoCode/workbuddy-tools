@@ -589,14 +589,14 @@ const handlers = {
   sessionAnchors(id) { return sessionFork.listAnchors(String(id || '')); },
   sessionFork(patch) { const j = patch || {}; return sessionFork.forkSession(String(j.id || ''), j.until); },
   sessionInspect() { return { ok: true, ...sessionMaint.inspectCopies() }; },
-  sessionRepair(patch) {
+  async sessionRepair(patch) {
     const j = patch || {}; const confirm = j.confirm === true; const dryRun = j.dryRun === true || !confirm;
-    const r = sessionMaint.repairCopies({ dryRun });
+    const r = await sessionMaint.repairCopies({ dryRun });
     return { ...r, ...(dryRun && j.dryRun === false ? { confirmRequired: true, note: '非预览修复需同时传 confirm:true' } : {}) };
   },
-  cwdRepair(patch) {
+  async cwdRepair(patch) {
     const j = patch || {}; const confirm = j.confirm === true; const dryRun = j.dryRun === true || !confirm;
-    const r = sessionMaint.repairMissingWorkspaceDirs({ dryRun });
+    const r = await sessionMaint.repairMissingWorkspaceDirs({ dryRun });
     return { ...r, ...(dryRun && j.dryRun === false ? { confirmRequired: true, note: '非预览修复需同时传 confirm:true' } : {}) };
   },
   dirtyList(uid) { return { ok: true, ...sessionMaint.dirtyList(uid || undefined) }; },
