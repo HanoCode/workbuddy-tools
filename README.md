@@ -86,6 +86,12 @@ panel/panel.js           注入面板（Apple 风格，纯展示与操作入口�
 安全边界：仅回环监听；响应不含任何凭据；账号备份为官方登录文件字节级副本（0600）；
 不实现批量注册；错误日志不写令牌。
 
+## 邀请好友
+
+通过邀请链接下载并登录 WorkBuddy，可获得最高 **2000 积分** 的新人奖励（官方活动，规则以邀请页为准）：
+
+**邀请链接**：<https://www.workbuddy.cn/events/invite?inviteCode=fntjcqbnstn4>
+
 ## 许可
 
 AGPL-3.0-or-later，见 [LICENSE](./LICENSE)。

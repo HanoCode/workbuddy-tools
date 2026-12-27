@@ -248,6 +248,9 @@ var ICONS = {
   download:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11M8 11l4 4 4-4M4.5 14.5V18a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-3.5"/></svg>',
   back:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 5.5 8 12l6.5 6.5"/></svg>',
 };
+var INVITE_URL = 'https://www.workbuddy.cn/events/invite?inviteCode=fntjcqbnstn4';
+ICONS.gift = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5h16v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-8Z"/><path d="M2.8 8.2A1.2 1.2 0 0 1 4 7h16a1.2 1.2 0 0 1 1.2 1.2v1.6A1.2 1.2 0 0 1 20 11H4a1.2 1.2 0 0 1-1.2-1.2V8.2Z"/><path d="M12 7v14"/><path d="M12 7c-2.1 0-4.6-.5-4.6-2.4 0-1.5 1.5-2.2 2.6-1.7 1.2.6 2 2.2 2 4.1Z"/><path d="M12 7c2.1 0 4.6-.5 4.6-2.4 0-1.5-1.5-2.2-2.6-1.7C12.8 3.5 12 5.1 12 7Z"/></svg>';
+
 var TABS = [
   {id:'accounts', name:'账号', icon:ICONS.accounts},
   {id:'keep', name:'会话', icon:ICONS.keep},
@@ -268,6 +271,19 @@ function api(path, opts) {
   return fetch(apiBase() + path, Object.assign({}, opts, {
     headers: Object.assign({'X-WorkDaddy-Token': TOKEN}, (opts.headers||{})),
   })).then(function(r){ return r.json().then(function(j){ if (!r.ok || j.ok === false) { var e = new Error(j.error || ('HTTP '+r.status)); throw e; } return j; }); });
+}
+function copyText(text) {
+  var done = function(){ toast('已复制到剪贴板', true); };
+  var fallback = function(){
+    var ta = document.createElement('textarea');
+    ta.value = text; ta.style.cssText = 'position:fixed;opacity:0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); done(); } catch (e) { toast('复制失败，请手动选择链接', false); }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(done, fallback);
+  } else fallback();
 }
 function toast(msg, ok) {
   var t = document.createElement('div'); t.className = 'toast';
@@ -319,6 +335,16 @@ root.querySelector('#wd-open-console').addEventListener('click', function(){ api
 root.querySelector('#wd-inst').addEventListener('click', function(){ toggleInstMenu(); });
 loadFamily().then(updateInstChip).catch(function(){}); // 头部实例胶囊初始化
 root.querySelector('#wd-add-foot').addEventListener('click', function(){ oauthFlow(); });
+
+// 邀请好友：复制/打开（事件委托，设置页任意重渲染后仍生效）
+root.addEventListener('click', function(e){
+  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open') : null;
+  if (!t) return;
+  if (t.id === 'wd-inv-copy') return copyText(INVITE_URL);
+  api('/api/open-url', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ url: INVITE_URL }) })
+    .then(function(r){ toast(r.ok ? '已在系统浏览器打开邀请页' : (r.error || '打开失败'), r.ok); })
+    .catch(function(e2){ toast('打开失败：' + e2.message, false); });
+});
 
 /* ---------------- 悬停提示（data-tip）：原生 title 在客户端里延迟大且部分场景不显示 ----------------
  * 委托 root 的 mouseover/out，弹出的 .wdtip 是 root 下 fixed 定位元素，不被面板 overflow 裁剪。
@@ -938,6 +964,21 @@ function renderSettings() {
     '<div class="sh" style="margin:2px 2px 8px">通用</div>' + general +
     '<div class="sh" style="margin:13px 2px 8px">客户端</div>' + client +
     '<div class="sh" style="margin:13px 2px 8px">WorkBuddy 家族 <span class="sub">多实例管理与切换</span></div>' + familySec +
+    '<div class="sh" style="margin:13px 2px 8px">邀请好友</div>' +
+    '<div class="group"><div style="padding:11px 12px">' +
+      '<div style="display:flex;gap:10px;align-items:flex-start">' +
+        '<span style="width:34px;height:34px;border-radius:10px;background:var(--wo-weak);color:var(--wo-t);display:flex;align-items:center;justify-content:center;flex:none">' + ICONS.gift + '</span>' +
+        '<div style="flex:1;min-width:0">' +
+          '<b style="font-size:12.5px">邀请好友，双方都得积分</b>' +
+          '<div class="hint" style="margin-top:2px">好友通过邀请链接下载并登录 WorkBuddy，可得最高 <b style="color:var(--wo-t)">2000 积分</b> 新人奖励；你的邀请进度与规则以官方邀请页为准。</div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:9px">' +
+        '<button class="btn pri sm" id="wd-inv-copy">复制邀请链接</button>' +
+        '<button class="btn sm" id="wd-inv-open">打开邀请页</button>' +
+      '</div>' +
+      '<div class="hint num" style="margin-top:8px;word-break:break-all;-webkit-user-select:text;user-select:text" title="' + INVITE_URL + '">' + INVITE_URL + '</div>' +
+    '</div></div>' +
     '<div class="sh" style="margin:13px 2px 8px">关于</div>' + about;
 
   var q = function(sel){ return bodyEl.querySelector(sel); };

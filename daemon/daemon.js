@@ -379,6 +379,15 @@ const handlers = {
   oauthStart() { return oauth.start(); },
   oauthPoll(loginId) { return oauth.poll(loginId); },
   keepCleanup(opts) { return sessionCleanup.cleanupCopies(opts || {}); },
+  // 打开外部 URL（仅官方域名白名单；面板邀请页等）
+  openUrl(url) {
+    const u = String(url || '');
+    if (!/^https:\/\/([a-z0-9-]+\.)*(workbuddy|codebuddy)\.(cn|ai)\//i.test(u)) return { ok: false, error: '仅允许打开官方域名链接' };
+    if (process.platform === 'darwin') require('node:child_process').exec(`open '${u.replace(/'/g, '')}'`);
+    else if (process.platform === 'win32') require('node:child_process').exec(`start "" "${u.replace(/"/g, '')}"`);
+    else require('node:child_process').exec(`xdg-open '${u.replace(/'/g, '')}'`);
+    return { ok: true };
+  },
   openConsole() {
     // 用系统默认浏览器打开状态页（不在客户端内开窗）
     if (process.platform === 'darwin') require('node:child_process').exec(`open 'http://127.0.0.1:${PORT}/console'`);

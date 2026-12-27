@@ -50,6 +50,12 @@ function createServer({ port, token, handlers }) {
       }
       if (req.method === 'POST' && p === '/api/inject') { const r = await handlers.inject(); return json(200, { ok: !!r }); }
       if (req.method === 'POST' && p === '/api/open-console') { handlers.openConsole(); return json(200, { ok: true }); }
+      if (req.method === 'POST' && p === '/api/open-url') {
+        const body = await readBody(req, 4096);
+        let url = ''; try { url = String(JSON.parse(body || '{}').url || ''); } catch (_) {}
+        const r = handlers.openUrl(url);
+        return json(r.ok ? 200 : 400, r);
+      }
       if (req.method === 'POST' && p === '/api/oauth/start') { const r = await handlers.oauthStart(); return json(200, { ok: true, ...r }); }
       if (req.method === 'GET' && p === '/api/oauth/poll') return json(200, await handlers.oauthPoll(url.searchParams.get('loginId') || ''));
       if (req.method === 'POST' && p === '/api/checkin') {
