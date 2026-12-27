@@ -9,11 +9,7 @@ const { DATA_DIR, log } = require('./core.js');
 const keyring = require('./keyring.js');
 
 const CREDIT_TTL_MS = 5 * 60 * 1000;
-const CREDIT_ENDPOINTS = [
-  '/v2/billing/meter/get-user-resource-summary',
-  '/v2/billing/meter/get-user-resource',
-  '/billing/meter/get-user-resource',
-];
+const CREDIT_ENDPOINTS = require('./adapter.js').endpointsFor('credits');
 
 // ---- 内存缓存：uid → { credits, checkedAt }（重启即失效，无害） ----
 const creditCache = new Map(); // uid → { credits:{credits,creditUnlimited,segments}, at, error }

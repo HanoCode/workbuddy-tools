@@ -10,7 +10,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { DATA_DIR, atomicWrite, readJson, log } = require('./core.js');
 
-const MODELS_FILE = process.env.WD_MODELS_FILE || path.join(os.homedir(), '.workbuddy', 'models.json');
+const MODELS_FILE = require('./adapter.js').MODELS_FILE;
 const MANAGED_FILE = path.join(DATA_DIR, 'models-managed.json');
 
 // ---- 台账（兼容旧扁平结构：旧条目归并为一个「导入的模型」供应商） ----
@@ -287,8 +287,41 @@ function ccSwitchScan() {
   return { ok: true, file: CCS_FILE, providers: out };
 }
 
-// 批量导入：items = ccSwitchScan().providers 子集；anthropic 原生端点标记并跳过写入（WorkBuddy 仅消费 OpenAI 兼容）
-function importCcSwitch(items) {
+// ---- Magpie 导入（~/.config/magpie/providers.json：providers[] 的 chat 端点） ----
+const MAGPIE_FILE = process.env.WD_MAGPIE_FILE
+  ? path.resolve(process.env.WD_MAGPIE_FILE)
+  : path.join(os.homedir(), '.config', 'magpie', 'providers.json');
+
+function magpieScan() {
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(MAGPIE_FILE, 'utf8')); } catch (_) {
+    return { ok: false, error: '未找到 Magpie 配置（~/.config/magpie/providers.json）——未安装或未使用' };
+  }
+  const out = [];
+  const seen = new Set();
+  let skipped = 0;
+  for (const p of (raw && Array.isArray(raw.providers) ? raw.providers : [])) {
+    if (!p || typeof p !== 'object') continue;
+    const baseUrl = String(p.chat || (typeof p.baseAPI === 'string' && /^https?:\/\//i.test(p.baseAPI) ? p.baseAPI : '')).trim();
+    if (!/^https?:\/\//i.test(baseUrl)) { skipped++; continue; }
+    const name = String(p.name || p.id || '').trim();
+    if (!name) { skipped++; continue; }
+    const key = name + '|' + baseUrl;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      name, baseUrl,
+      apiKey: String(p.key || '').trim(),
+      anthropic: /anthropic/i.test(baseUrl) && !/compat|openai/i.test(baseUrl),
+      models: Array.isArray(p.models) ? p.models.map((m) => (typeof m === 'string' ? m : m && (m.id || m.name))).filter(Boolean) : [],
+      website: String(p.website || ''),
+    });
+  }
+  return { ok: true, file: MAGPIE_FILE, providers: out, skipped };
+}
+
+// 批量导入：items = *Scan().providers 子集；anthropic 原生端点标记并跳过写入（WorkBuddy 仅消费 OpenAI 兼容）
+function importExternal(items, source) {
   if (!Array.isArray(items) || !items.length) return { ok: false, error: '未选择要导入的供应商' };
   const results = [];
   let okN = 0, skipN = 0;
@@ -304,8 +337,11 @@ function importCcSwitch(items) {
     results.push({ name: it.name, ok: r.ok, error: r.error, written: r.written });
     if (r.ok) okN++;
   }
-  log('models', `CC Switch 导入：成功 ${okN} · 跳过 ${skipN}`);
+  log('models', `${source} 导入：成功 ${okN} · 跳过 ${skipN}`);
   return { ok: okN > 0, imported: okN, skipped: skipN, results };
 }
 
-module.exports = { list, addProvider, removeProvider, fetchModels, testProvider, managedRead, managedWrite, ccSwitchScan, importCcSwitch };
+const importCcSwitch = (items) => importExternal(items, 'CC Switch');
+const importMagpie = (items) => importExternal(items, 'Magpie');
+
+module.exports = { list, addProvider, removeProvider, fetchModels, testProvider, managedRead, managedWrite, ccSwitchScan, importCcSwitch, magpieScan, importMagpie };

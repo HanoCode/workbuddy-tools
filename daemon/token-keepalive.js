@@ -1,0 +1,117 @@
+'use strict';
+// token-keepalive.js —— 令牌主动保活（原版 token-refresh.js 语义的调度层）。
+// 策略：每轮巡检所有启用账号，剩余有效期 < 阈值（默认 12h）或已过期 → 立即刷新并落盘（原信封重加密）。
+// 优点：把"令牌失效 → 重新登录"前置为"到期前静默续期"；刷新失败（refresh 失效）在状态里暴露，供面板提示重登。
+// 安全边界：只输出有效期/成功与否，不输出令牌内容。
+const path = require('node:path');
+const { DATA_DIR, atomicWrite, readJson, log, withUidLock } = require('./core.js');
+const pool = require('./pool.js');
+const keyring = require('./keyring.js');
+
+const STATE_FILE = path.join(DATA_DIR, 'token-keepalive-state.json');
+const DEFAULT_THRESHOLD_HOURS = 12;
+const MIN_INTERVAL_MIN = 30;      // 同一账号两次刷新最小间隔（分钟）——防刷新风暴
+const STATE_KEEP = 100;
+
+function stateRead() { return readJson(STATE_FILE, {}) || {}; }
+function stateSave(s) { atomicWrite(STATE_FILE, JSON.stringify(s, null, 2), 0o600); }
+
+// 单账号检查/刷新；返回 {uid, action:'refreshed'|'fresh'|'no-token'|'failed', expiresAt, error}
+async function ensureUidInner(uid, { thresholdMs, force = false, minIntervalMs = 0 } = {}) {
+  const th = Number.isFinite(thresholdMs) ? thresholdMs : DEFAULT_THRESHOLD_HOURS * 3600 * 1000;
+  const st = stateRead();
+  const rec = (st.accounts || {})[uid] || {};
+  const now = Date.now();
+  if (!force && rec.lastAttemptAt && now - rec.lastAttemptAt < minIntervalMs) return { uid, action: 'throttled', expiresAt: rec.expiresAt || null };
+  const status = keyring.tokenStatus(uid);
+  if (!status) {
+    st.accounts = st.accounts || {};
+    st.accounts[uid] = { ...rec, lastCheckAt: now, ok: false, error: '无备份凭据' };
+    stateSave(st);
+    return { uid, action: 'no-token' };
+  }
+  const exp = status.expiresAt;
+  const need = force || !exp || exp - now < th || exp <= now;
+  if (!need) {
+    st.accounts = st.accounts || {};
+    st.accounts[uid] = { uid, expiresAt: exp, lastCheckAt: now, lastOkAt: rec.lastOkAt || now, ok: true, error: null };
+    stateSave(st);
+    return { uid, action: 'fresh', expiresAt: exp };
+  }
+  if (!status.hasRefresh) {
+    st.accounts[uid] = { uid, expiresAt: exp, lastCheckAt: now, ok: false, error: '无 refresh token（需重新登录）' };
+    stateSave(st);
+    return { uid, action: 'failed', error: '无 refresh token（需重新登录）' };
+  }
+  const r = await keyring.refreshUid(uid, { reason: 'keepalive' });
+  st.accounts = st.accounts || {};
+  if (r.ok) {
+    st.accounts[uid] = { uid, expiresAt: r.expiresAt, lastCheckAt: now, lastAttemptAt: now, lastOkAt: now, lastRefreshAt: now, ok: true, refreshed: true, persisted: !!r.persisted, error: null };
+    stateSave(st);
+    return { uid, action: 'refreshed', expiresAt: r.expiresAt, persisted: !!r.persisted };
+  }
+  st.accounts[uid] = { uid, expiresAt: exp || null, lastCheckAt: now, lastAttemptAt: now, ok: false, lastOkAt: rec.lastOkAt || null, error: r.error || '刷新失败' };
+  stateSave(st);
+  return { uid, action: 'failed', error: r.error || '刷新失败' };
+}
+
+// per-uid 互斥：同一账号的保活刷新与其它账号操作串行
+function ensureUid(uid, opts) { return withUidLock(uid, () => ensureUidInner(uid, opts || {})); }
+
+// 一轮保活：所有启用且未缺失的账号（sticky 优先）
+async function runOnce({ thresholdHours = DEFAULT_THRESHOLD_HOURS, force = false } = {}) {
+  const accounts = pool.listAccounts().filter((a) => a.enabled !== false && !a.missing);
+  accounts.sort((a, b) => (b.sticky === true) - (a.sticky === true));
+  const th = Math.max(1, Math.min(48, Number(thresholdHours) || DEFAULT_THRESHOLD_HOURS)) * 3600 * 1000;
+  const results = [];
+  for (const a of accounts) {
+    try { results.push(await ensureUid(a.uid, { thresholdMs: th, force, minIntervalMs: force ? 0 : 60 * 1000 })); }
+    catch (e) { results.push({ uid: a.uid, action: 'failed', error: e.message }); }
+    await new Promise((x) => setTimeout(x, 150));
+  }
+  const st = stateRead();
+  st.lastRun = Date.now();
+  st.lastSummary = {
+    total: results.length,
+    refreshed: results.filter((r) => r.action === 'refreshed').length,
+    fresh: results.filter((r) => r.action === 'fresh').length,
+    failed: results.filter((r) => r.action === 'failed' || r.action === 'no-token').length,
+  };
+  stateSave(st);
+  if (st.lastSummary.refreshed || st.lastSummary.failed) log('tokkeep', `令牌保活：刷新 ${st.lastSummary.refreshed} · 有效 ${st.lastSummary.fresh} · 失败 ${st.lastSummary.failed}/${st.lastSummary.total}`);
+  return { ok: true, at: st.lastRun, summary: st.lastSummary, results };
+}
+
+// 状态（不含令牌）：每账号剩余有效期与最近刷新结果
+function status() {
+  const st = stateRead();
+  const byUid = {};
+  for (const a of pool.listAccounts()) {
+    const rec = (st.accounts || {})[a.uid] || {};
+    const live = keyring.tokenStatus(a.uid);
+    const expiresAt = rec.expiresAt || (live && live.expiresAt) || null;
+    byUid[a.uid] = {
+      nickname: a.nickname,
+      expiresAt,
+      remainingHours: expiresAt ? Math.round((expiresAt - Date.now()) / 36000) / 100 : null,
+      ok: rec.ok !== false,
+      error: rec.error || null,
+      lastRefreshAt: rec.lastRefreshAt || null,
+      lastCheckAt: rec.lastCheckAt || null,
+    };
+  }
+  return { lastRun: st.lastRun || null, summary: st.lastSummary || null, accounts: byUid };
+}
+
+// 定时清理：已不在账号池或超过 days 天未检查的记录
+function pruneState({ days = 30 } = {}) {
+  const st = stateRead(); const alive = new Set(pool.listAccounts().map((a) => a.uid)); const cut = Date.now() - days * 86400000;
+  let removed = 0;
+  for (const [uid, rec] of Object.entries(st.accounts || {})) {
+    if (!alive.has(uid) || (rec && rec.lastCheckAt && rec.lastCheckAt < cut)) { delete st.accounts[uid]; removed++; }
+  }
+  if (removed) stateSave(st);
+  return removed;
+}
+
+module.exports = { runOnce, ensureUid, status, pruneState, DEFAULT_THRESHOLD_HOURS };

@@ -5,7 +5,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { DATA_DIR, AUTH_FILE, ensureDirs, log, readJson, nowStr } = require('./core.js');
+const { DATA_DIR, AUTH_FILE, ensureDirs, log, readJson, nowStr, acquireInstanceLock, releaseInstanceLock, withUidLock } = require('./core.js');
+const adapter = require('./adapter.js');
 const pool = require('./pool.js');
 const { CdpChannel } = require('./channels/cdp.js');
 const oauth = require('./oauth.js');
@@ -21,13 +22,25 @@ const family = require('./family.js');
 const models = require('./models.js');
 const transfer = require('./transfer.js');
 const { createServer } = require('./server.js');
+const tokenKeepalive = require('./token-keepalive.js');
+const growthKeepalive = require('./growth-keepalive.js');
+const sessionFork = require('./session-fork.js');
+const sessionMaint = require('./session-maint.js');
+const persona = require('./persona.js');
+const usage = require('./usage.js');
+const housekeeping = require('./housekeeping.js');
+const ratelimit = require('./ratelimit.js');
+const sleep = require('./sleep.js');
+const autostart = require('./autostart.js');
+const updater = require('./updater.js');
+const appdiscover = require('./appdiscover.js');
 
 // 切换互斥锁：防止并发 /api/switch 交叉写登录文件（原版 assertAccountSwitchIdle 语义）
 let switchInFlight = null;
 async function switchAccountFlow(id) {
   if (switchInFlight) return { ok: false, error: '切换进行中，请稍候', busy: true };
   switchInFlight = (async () => {
-    try { return await switchImpl(id); }
+    try { return await withUidLock('#store', () => switchImpl(id)); }
     finally { switchInFlight = null; }
   })();
   return switchInFlight;
@@ -35,6 +48,9 @@ async function switchAccountFlow(id) {
 
 async function switchImpl(id) {
   const before = pool.readCurrent();
+    // 账号个性化跟随切换（默认关）：离开账号快照 → 目标账号写回（旧布局才需要）
+    let personaResult = null;
+    try { personaResult = persona.onSwitch(before && before.uid, id); } catch (e) { log('persona', `切换钩子异常: ${e.message}`); }
 
     const r = pool.switchAccount(id);
     if (!r.ok) return r;
@@ -53,6 +69,8 @@ async function switchImpl(id) {
         });
       } catch (_) {}
     }
+    // 置顶同步：把源账号已置顶的会话映射为目标账号「副本」的置顶队列（目标生效后由页面 SDK 落地）
+    try { if (before && before.uid && r.uid) sessionMaint.pinsEnqueueForSwitch(before.uid, r.uid); } catch (_) {}
     // 使目标凭据生效（5.14+ 双存储）：
     //   目标有应用级备份 → accountSnapshot 导航 → 校验 webapp 身份；不匹配 → 重启客户端（启动读登录文件）→ 注入 → 再校验
     //   目标无应用级备份 → credentials-only：写扩展层 + 提示「在客户端登录一次该账号以采集应用级凭据」
@@ -89,16 +107,25 @@ async function switchImpl(id) {
         return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, effect: 'restart-failed', note: '已写入凭据；请手动重启 WorkBuddy 使其生效（' + e.message + '）' };
       }
     }
-    return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, effect, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
+    // 目标身份就绪后尝试落地置顶队列（失败留队列静默降级）
+    try { await sessionMaint.pinsFlush(cdp); } catch (_) {}
+    return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
  
 }
 
-const VERSION = '0.1.0';
+const VERSION = (() => { try { return require('../package.json').version; } catch (_) { return '0.0.0'; } })();
 const PORT = Number(process.env.WBSWITCH_PORT || 47832);
 const CDP_PORT = Number(process.env.WBSWITCH_CDP_PORT || 9222);
 
 ensureDirs();
+// ---- 单实例锁（daemon.lock）：同 DATA_DIR 第二个实例直接退出（watchdog 见 code=3 不再拉起） ----
+const instanceLock = acquireInstanceLock();
+if (!instanceLock.ok) { console.error(`WorkDaddy Lite daemon 已在运行（pid=${instanceLock.pid}）`); process.exit(3); }
+process.on('exit', () => { try { releaseInstanceLock(); } catch (_) {} });
+// 官方限流观测（code 6000/6004）→ 限流台账
+adapter.setRateLimitSink((info) => { try { ratelimit.record(info); } catch (_) {} });
 log('boot', `WorkDaddy Lite v${VERSION} 启动 · data=${DATA_DIR}`);
+try { const fin = updater.finalizeOnBoot(); if (fin && fin.confirmed) log('boot', `更新已生效：v${fin.from} → v${fin.to}`); } catch (_) {}
 
 // ---- API Token（32 字节 hex，存 .api-token 0600；面板注入时下发） ----
 function loadToken() {
@@ -127,9 +154,8 @@ function scheduleBackup(why) {
 pool.backupCurrent('boot');
 pool.startWatching(scheduleBackup);
 
-// ---- CDP 面板通道 ----
+// ---- CDP 面板通道（必须在 HTTP API 监听就绪后启动，避免面板注入时 fetch 撞上未监听端口） ----
 const cdp = new CdpChannel({ port: CDP_PORT, onBackup: scheduleBackup });
-cdp.start();
 
 // ---- HTTP API ----
 const handlers = {
@@ -293,7 +319,7 @@ const handlers = {
   // ---- 配置（设置 Tab 数据面；白名单键） ----
   configGet() { return { ok: true, config: scheduler.loadConfig() }; },
   configSet(patch) {
-    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep'];
+    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs'];
     const p = {};
     for (const k of allowed) if (patch && k in patch) p[k] = patch[k];
     return { ok: true, config: scheduler.saveConfig(p) };
@@ -363,6 +389,11 @@ const handlers = {
   async modelsFetch(patch) { return models.fetchModels(patch || {}); },
   modelsCcSwitchScan() { return models.ccSwitchScan(); },
   modelsCcSwitchImport(patch) { return models.importCcSwitch((patch || {}).items); },
+  modelsMagpieScan() { return models.magpieScan(); },
+  modelsMagpieImport(patch) { return models.importMagpie((patch || {}).items); },
+  // 限时免费模型按账号额度（只读）
+  async freeQuota(patch) { return require('./free-quota.js').snapshot({ refresh: !!(patch && patch.refresh), uid: (patch && patch.uid) || null }); },
+  freeQuotaCatalog(patch) { return require('./free-quota.js').catalog({ refresh: !!(patch && patch.refresh) }); },
   // 重启客户端（用于当前账号令牌失效 → 回到登录页重新登录）
   async clientRestart() {
     const { restartClient } = require('./client.js');
@@ -376,6 +407,114 @@ const handlers = {
   exportPool(patch) { return transfer.exportPool((patch || {}).passphrase); },
   importPool(patch) { return transfer.importPool((patch || {}).passphrase, (patch || {}).envelope); },
 
+  // ---- 能力矩阵（启动自检 / 加固） ----
+  capabilities(patch) {
+    const now = Date.now();
+    if (!(patch && patch.refresh === true) && capCache && now - capCache.at < 30000) return { ok: true, ...capCache.val, cached: true };
+    const val = adapter.probeCapabilities({ cdp });
+    capCache = { at: now, val };
+    return { ok: true, ...val };
+  },
+
+  // ---- 令牌主动保活 ----
+  tokenKeepaliveStatus() { return { ok: true, ...tokenKeepalive.status() }; },
+  async tokenKeepaliveRun(patch) { return tokenKeepalive.runOnce({ thresholdHours: Number((patch || {}).thresholdHours) || undefined, force: (patch || {}).force === true }); },
+
+  // ---- 活跃保活 + 成长动作 ----
+  async growthKeepalive(patch) {
+    const j = patch || {};
+    const uids = j.id ? [String(j.id)] : pool.listAccounts().filter((a) => a.enabled !== false && !a.missing).map((a) => a.uid);
+    return growthKeepalive.runOnce(uids, { force: j.force === true, model: j.model });
+  },
+  growthKeepaliveStatus() { return { ok: true, ...growthKeepalive.status() }; },
+  async growthAction(patch) {
+    const j = patch || {}; const id = String(j.id || '');
+    if (!id) return { ok: false, error: '缺少账号' };
+    return withUidLock(id, async () => {
+      switch (String(j.action || '')) {
+        case 'blindbox': return growth.openBlindBox(id, j.count || 1);
+        case 'travel': return growth.departTravel(id);
+        case 'buddy': return growth.claimFirstBuddy(id);
+        case 'travel-status': return growth.travelStatus(id);
+        default: return { ok: false, error: '未知动作（blindbox / travel / buddy / travel-status）' };
+      }
+    });
+  },
+
+  // ---- 用量统计（Token 扫 jsonl + 积分读自有 usage.db） ----
+  async usageReport(params) {
+    const p = params || {}; const days = Math.max(1, Math.min(90, Number(p.days) || 7));
+    return { ok: true, token: await usage.scanTokens({ days, uid: p.uid || undefined }), credit: usage.queryCredits({ days, uid: p.uid || undefined }) };
+  },
+  async usageSync(patch) { return usage.syncCredits({ days: Number((patch || {}).days) || 7, uids: (patch || {}).uids }); },
+
+  // ---- 会话分支 / 冲突修复 / 目录修复 / 脏索引 / 置顶 ----
+  sessionAnchors(id) { return sessionFork.listAnchors(String(id || '')); },
+  sessionFork(patch) { const j = patch || {}; return sessionFork.forkSession(String(j.id || ''), j.until); },
+  sessionInspect() { return { ok: true, ...sessionMaint.inspectCopies() }; },
+  sessionRepair(patch) {
+    const j = patch || {}; const confirm = j.confirm === true; const dryRun = j.dryRun === true || !confirm;
+    const r = sessionMaint.repairCopies({ dryRun });
+    return { ...r, ...(dryRun && j.dryRun === false ? { confirmRequired: true, note: '非预览修复需同时传 confirm:true' } : {}) };
+  },
+  cwdRepair(patch) {
+    const j = patch || {}; const confirm = j.confirm === true; const dryRun = j.dryRun === true || !confirm;
+    const r = sessionMaint.repairMissingWorkspaceDirs({ dryRun });
+    return { ...r, ...(dryRun && j.dryRun === false ? { confirmRequired: true, note: '非预览修复需同时传 confirm:true' } : {}) };
+  },
+  dirtyList(uid) { return { ok: true, ...sessionMaint.dirtyList(uid || undefined) }; },
+  pinsState() { return { ok: true, ...sessionMaint.pinsState() }; },
+  async pinsSync() {
+    const refreshed = await sessionMaint.pinsRefreshFromRenderer(cdp);
+    const flushed = await sessionMaint.pinsFlush(cdp);
+    return { ok: true, refreshed, flushed, state: sessionMaint.pinsState() };
+  },
+
+  // ---- 会话备份体检与回收 ----
+  housekeepingScan(params) { return { ok: true, ...housekeeping.scan({ limitMb: Number((params || {}).limitMb) || undefined }) }; },
+  housekeepingPrune(patch) {
+    const j = patch || {};
+    const confirm = j.confirm === true;
+    const dryRun = j.dryRun === true || !confirm;
+    const minAgeMs = j.minAgeMs != null ? Math.max(60 * 1000, Number(j.minAgeMs) || 0) : undefined; // 下限 1 分钟，避免撞上正在写入的快照
+    const r = housekeeping.prune({ limitMb: Number(j.limitMb) || undefined, minAgeMs, dryRun });
+    return { ok: true, ...r, ...(dryRun && j.dryRun === false ? { confirmRequired: true, note: '实际回收需同时传 confirm:true' } : {}) };
+  },
+
+  // ---- 限流台账（自动观测 + 页面主动上报） ----
+  rateLimitList(params) { return ratelimit.list({ uid: (params || {}).uid || undefined, activeOnly: (params || {}).activeOnly !== false }); },
+  rateLimitReport(patch) { return ratelimit.record(patch || {}); },
+  rateLimitClear(patch) { return ratelimit.clear(patch || {}); },
+
+  // ---- 防休眠 ----
+  sleepStatus() { return sleep.status(); },
+  sleepSet(patch) { return sleep.setMode(patch || {}); },
+  sleepNow() { return sleep.sleepNow(); },
+
+  // ---- 自启 / 自动更新 / 客户端路径发现 ----
+  async autostartStatus() { return autostart.status(); },
+  async autostartSet(patch) { return autostart.setEnabled(!!(patch || {}).enabled); },
+  updateStatus() { return updater.status(); },
+  async updateCheck(patch) { return updater.check({ feed: (patch || {}).feed }); },
+  async updateDownload(patch) { return updater.download({ feed: (patch || {}).feed }); },
+  updateApply(patch) {
+    if ((patch || {}).confirm !== true) return { ok: false, confirmRequired: true, error: '应用更新需要 confirm:true 确认' };
+    return updater.apply();
+  },
+  updateRollback(patch) {
+    if ((patch || {}).confirm !== true) return { ok: false, confirmRequired: true, error: '回滚需要 confirm:true 确认' };
+    return updater.rollback();
+  },
+  updaterConfig(patch) { return updater.setConfig(patch || {}); },
+  discoveredApps() { return { ok: true, apps: appdiscover.discoverApps(), targets: appdiscover.readTargets() }; },
+  setAppTarget(patch) { const j = patch || {}; return appdiscover.setTarget(String(j.profile || ''), String(j.bin || '')); },
+
+  // ---- 账号个性化（跟随切换） ----
+  personaInfo() { return { ok: true, ...persona.info() }; },
+  personaConfig(patch) { const p = {}; if (patch && typeof patch.follow === 'boolean') p.follow = patch.follow; persona.settingsWrite(p); return { ok: true, ...persona.info() }; },
+  personaCapture(id) { return persona.capture(String(id || '')); },
+  personaRestore(id) { return persona.apply(String(id || '')); },
+
   oauthStart() { return oauth.start(); },
   oauthPoll(loginId) { return oauth.poll(loginId); },
   keepCleanup(opts) { return sessionCleanup.cleanupCopies(opts || {}); },
@@ -383,27 +522,42 @@ const handlers = {
   openUrl(url) {
     const u = String(url || '');
     if (!/^https:\/\/([a-z0-9-]+\.)*(workbuddy|codebuddy)\.(cn|ai)\//i.test(u)) return { ok: false, error: '仅允许打开官方域名链接' };
-    if (process.platform === 'darwin') require('node:child_process').exec(`open '${u.replace(/'/g, '')}'`);
-    else if (process.platform === 'win32') require('node:child_process').exec(`start "" "${u.replace(/"/g, '')}"`);
-    else require('node:child_process').exec(`xdg-open '${u.replace(/'/g, '')}'`);
+    openExternal(u);
     return { ok: true };
   },
   openConsole() {
     // 用系统默认浏览器打开状态页（不在客户端内开窗）
-    if (process.platform === 'darwin') require('node:child_process').exec(`open 'http://127.0.0.1:${PORT}/console'`);
-    else if (process.platform === 'win32') require('node:child_process').exec(`start "" http://127.0.0.1:${PORT}/console`);
-    else require('node:child_process').exec(`xdg-open 'http://127.0.0.1:${PORT}/console'`);
+    openExternal(`http://127.0.0.1:${PORT}/console`);
   },
 };
+
+// 用参数数组打开外部链接（不经 shell 拼接；Windows 走 rundll32 避免 cmd 解析）
+function openExternal(u) {
+  const { execFile } = require('node:child_process');
+  const url = String(u);
+  if (process.platform === 'darwin') execFile('open', [url], () => {});
+  else if (process.platform === 'win32') execFile('rundll32.exe', ['url.dll,FileProtocolHandler', url], () => {});
+  else execFile('xdg-open', [url], () => {});
+}
 
 const server = createServer({ port: PORT, token: TOKEN, handlers });
 server.listen({ host: '127.0.0.1', port: PORT }, () => {
   log('boot', `API 就绪：http://127.0.0.1:${PORT}/api/status（/console 状态页可用）`);
+  cdp.start();
 });
 server.on('error', (e) => { log('boot', `端口监听失败: ${e.message}`); process.exit(1); });
 
+// ---- 能力矩阵（30s 缓存：探测可能触发 Electron 取钥，避免频繁探测） ----
+let capCache = null;
+
 // ---- 自动签到调度器（每日自动；面板不设手动签到入口） ----
 scheduler.start();
+// 自动更新联动：scheduler 发现可自动应用的新版本后回调（watchdog 在跑时退出由它拉起新版）
+scheduler.setRestartFn(() => {
+  log('boot', '自动更新已应用，退出 daemon 以便 watchdog 拉起新版本');
+  try { server.close(); } catch (_) {}
+  setTimeout(() => process.exit(0), 300);
+});
 // 健康联动自动切号（默认关）：把完整切换链注册给调度器
 scheduler.setAutoSwitcher(async (toUid) => {
   const r = await handlers.switch(toUid);
@@ -413,7 +567,7 @@ scheduler.setAutoSwitcher(async (toUid) => {
 
 // ---- 信号处理 ----
 for (const sig of ['SIGINT', 'SIGTERM']) {
-  process.on(sig, () => { log('boot', `收到 ${sig}，退出`); cdp.stop(); process.exit(0); });
+  process.on(sig, () => { log('boot', `收到 ${sig}，退出`); try { sleep.shutdown(); } catch (_) {} cdp.stop(); releaseInstanceLock(); process.exit(0); });
 }
 process.on('uncaughtException', (e) => log('error', `未捕获异常: ${e.message}\n${(e.stack || '').split('\n')[1] || ''}`));
 process.on('unhandledRejection', (e) => log('error', `未处理拒绝: ${(e && e.message) || e}`));

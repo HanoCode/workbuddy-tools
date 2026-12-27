@@ -14,7 +14,7 @@ const RETRY_MS = 60000;
 // ---- 被官方 Electron 以 ELECTRON_RUN_AS_NODE=1 再执行本文件时的取钥分支 ----
 if (process.argv.includes('--wd-key-print')) {
   try {
-    const binding = process._linkedBinding('electron_browser_workbuddy_storage');
+    const binding = process._linkedBinding(require('./adapter.js').BINDING.module);
     const payload = JSON.parse(binding.loggerGet());
     if (payload && payload.version === 1 && typeof payload.atRestSecretKey === 'string') {
       const key = crypto.createHash('sha256').update(payload.atRestSecretKey, 'utf8').digest();
@@ -27,29 +27,9 @@ if (process.argv.includes('--wd-key-print')) {
   } catch (e) { process.stderr.write(String(e.message || e).slice(0, 200)); process.exit(3); }
 }
 
-// ---- 可执行候选：优先环境指定，其次官方安装位 ----
+// ---- 可执行候选：环境指定 → 手工锁定 target → 全盘扫描（见 appdiscover.js） ----
 function exeCandidates() {
-  const list = [];
-  if (process.env.WD_APP_BIN) list.push(process.env.WD_APP_BIN);
-  const home = require('node:os').homedir();
-  if (IS_MAC) {
-    for (const root of ['/Applications', path.join(home, 'Applications')]) {
-      for (const name of ['WorkBuddy.app', 'WorkBuddy AI.app']) {
-        list.push(path.join(root, name, 'Contents', 'MacOS', 'Electron'));
-      }
-    }
-  } else if (process.platform === 'win32') {
-    const local = process.env.LOCALAPPDATA || '';
-    if (local) {
-      for (const dir of ['Programs/WorkBuddy', 'Programs/WorkBuddyAI']) {
-        list.push(path.join(local, dir, 'WorkBuddy.exe'));
-        list.push(path.join(local, dir, 'WorkBuddyAI.exe'));
-      }
-    }
-  } else {
-    list.push('/opt/WorkBuddy/workbuddy', '/opt/WorkBuddy/workbuddy-ai');
-  }
-  return list;
+  return require('./appdiscover.js').allBins();
 }
 
 let SELF_FILE = __filename;
@@ -148,7 +128,6 @@ function credentialsForUid(uid) {
 // 令牌过期时静默刷新（成功只更新内存缓存；文件保持原样——下次文件刷新由官方回写捕获）
 const memTokens = new Map(); // uid → {accessToken, refreshToken, expiresAt}
 async function validTokenForUid(uid) {
-  const file = path.join(require('./pool.js').ACCOUNTS_DIR, `${uid}.info`);
   let cached = memTokens.get(uid);
   if (!cached) {
     const c = credentialsForUid(uid);
@@ -158,28 +137,62 @@ async function validTokenForUid(uid) {
   }
   if (cached.expiresAt && cached.expiresAt - Date.now() > 60_000) return cached.accessToken;
   if (!cached.refreshToken) return cached.accessToken; // 无 refresh 只能硬用
-  // 刷新：官方 /v2/plugin/auth/token/refresh（refresh 走 X-Refresh-Token 头）
+  const r = await refreshUid(uid, { reason: 'on-demand' });
+  return r.ok ? r.accessToken : cached.accessToken;
+}
+
+// 主动刷新令牌（原版 token-refresh 主动保活；供 token-keepalive 与按需刷新共用）。
+// 成功后：内存缓存更新 + 原信封重加密落盘（persistTokens）。绝不降级明文。
+async function refreshUid(uid, { reason = 'manual' } = {}) {
+  uid = String(uid);
+  const expectSig = authFileSig(uid); // 刷新期间登录监听可能刚备份入池新令牌 → 落盘前比对
+  let cached = memTokens.get(uid);
+  if (!cached) {
+    const c = credentialsForUid(uid);
+    if (!c) return { uid, ok: false, error: '无备份凭据' };
+    cached = { accessToken: c.accessToken, refreshToken: c.refreshToken, expiresAt: c.expiresAt };
+    memTokens.set(uid, cached);
+  }
+  if (!cached.refreshToken) return { uid, ok: false, error: '无 refresh token' };
+  const tokenModule = require('./adapter.js');
   const host = jwtHost(cached.accessToken) || 'https://www.codebuddy.cn';
-  try {
-    const r = await fetch(`${host}/v2/plugin/auth/token/refresh`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${cached.accessToken}`, 'X-Refresh-Token': cached.refreshToken },
-      signal: AbortSignal.timeout(10000),
-    });
-    const j = await r.json();
-    if (j && j.code === 0 && j.data && (j.data.accessToken || j.data.access_token)) {
-      const d = j.data;
-      cached.accessToken = d.accessToken || d.access_token;
-      cached.refreshToken = d.refreshToken || d.refresh_token || cached.refreshToken;
-      const expiresIn = Number(d.expiresIn || d.expires_in || 86400);
-      cached.expiresAt = Date.now() + expiresIn * 1000;
-      // 刷新结果落盘（原信封重加密；daemon 重启后仍用新令牌）
-      try { persistTokens(uid, { accessToken: cached.accessToken, refreshToken: cached.refreshToken, expiresIn }); } catch (_) {}
-      log('keyring', `令牌已静默刷新 uid=${uid.slice(0, 8)}…（已落盘）`);
-      return cached.accessToken;
-    }
-  } catch (e) { log('keyring', `刷新失败 uid=${uid.slice(0, 8)}…: ${e.message}`); }
-  return cached.accessToken;
+  let last = '';
+  for (const ep of tokenModule.endpointsFor('tokenRefresh')) {
+    try {
+      const r = await fetch(host + ep, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cached.accessToken}`, 'X-Refresh-Token': cached.refreshToken, 'Content-Type': 'application/json' },
+        body: '{}',
+        signal: AbortSignal.timeout(12000),
+      });
+      if (r.status === 404 || r.status === 405) { last = `HTTP ${r.status}`; continue; }
+      let j = null; try { j = await r.json(); } catch (_) {}
+      if (r.ok && j && j.code === 0 && j.data && (j.data.accessToken || j.data.access_token)) {
+        const d = j.data;
+        cached.accessToken = d.accessToken || d.access_token;
+        cached.refreshToken = d.refreshToken || d.refresh_token || cached.refreshToken;
+        const expiresIn = Number(d.expiresIn || d.expires_in || 86400) || 86400;
+        cached.expiresAt = Date.now() + expiresIn * 1000;
+        let persisted = false;
+        try { persisted = persistTokens(uid, { accessToken: cached.accessToken, refreshToken: cached.refreshToken, expiresIn, expectSig }) === true; } catch (_) {}
+        log('keyring', `令牌已刷新 uid=${uid.slice(0, 8)}…（${reason}${persisted ? '，已落盘' : '，仅内存'}）`);
+        return { uid, ok: true, accessToken: cached.accessToken, expiresAt: cached.expiresAt, expiresIn, persisted };
+      }
+      const msg = j && (j.msg || j.message);
+      if (r.status === 401 || (j && Number(j.code) === 401) || /令牌|token.*(失效|过期|无效)|未登录/i.test(String(msg || ''))) {
+        return { uid, ok: false, error: '刷新令牌失效（需重新登录）', authFailed: true };
+      }
+      last = msg ? String(msg) : `HTTP ${r.status} code=${j && j.code}`;
+    } catch (e) { last = e.message; }
+  }
+  return { uid, ok: false, error: last || '刷新失败' };
+}
+
+// 当前内存令牌状态（不返回令牌内容，只给有效期）
+function tokenStatus(uid) {
+  const c = memTokens.get(uid) || (() => { const x = credentialsForUid(uid); return x ? { accessToken: x.accessToken, refreshToken: x.refreshToken, expiresAt: x.expiresAt } : null; })();
+  if (!c) return null;
+  return { hasRefresh: !!c.refreshToken, expiresAt: Number(c.expiresAt) || null, expired: !!c.expiresAt && c.expiresAt <= Date.now() };
 }
 
 // ---- 令牌刷新落盘（原版 persistRefreshedAccount 语义）----
@@ -209,11 +222,28 @@ function sealInto(json, fieldPaths, values, key) {
   }
 }
 
+// 备份文件指纹（mtime+size）：用于检测刷新期间是否被外部更新（如登录监听写入新凭据）
+function authFileSig(uid) {
+  try {
+    const pool = poolLazy();
+    const st = fs.statSync(path.join(pool.ACCOUNTS_DIR, `${String(uid)}.info`));
+    return `${st.mtimeMs}:${st.size}`;
+  } catch (_) { return null; }
+}
+
 // 刷新成功后调用：把新令牌写回备份（扩展层 + 应用级若存在）
-function persistTokens(uid, { accessToken, refreshToken, expiresIn }) {
+// expectSig：刷新开始时的文件指纹；不一致说明备份已被更新（如刚保存新登录），放弃写回避免覆盖
+function persistTokens(uid, { accessToken, refreshToken, expiresIn, expectSig }) {
   try {
     const pool = poolLazy();
     const file = path.join(pool.ACCOUNTS_DIR, `${uid}.info`);
+    if (expectSig !== undefined) {
+      const curSig = authFileSig(uid);
+      if (curSig !== expectSig) {
+        log('keyring', `备份已被更新（令牌刷新结果不落盘，防覆盖）uid=${String(uid).slice(0, 8)}…`);
+        return false;
+      }
+    }
     const json = (() => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return null; } })();
     if (!json || !json.auth) return false;
     const key = staticKey();
@@ -275,4 +305,4 @@ function sealValue(value, templateEnv, key) {
 
 function envelopeOf(v) { return JSON.parse(Buffer.from(v.envelope, 'base64').toString('utf8')); }
 
-module.exports = { staticKey, decryptAuthJson, credentialsForUid, validTokenForUid, jwtHost, sealValue, envelopeOf, isEnvelope, persistTokens };
+module.exports = { staticKey, decryptAuthJson, credentialsForUid, validTokenForUid, refreshUid, tokenStatus, jwtHost, sealValue, envelopeOf, isEnvelope, persistTokens, authFileSig };

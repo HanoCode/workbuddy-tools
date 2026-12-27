@@ -71,4 +71,52 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha8 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 8);
 const nowStr = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
 
-module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, sleep, sha8, nowStr };
+// ---- 单实例锁：同一 DATA_DIR 只允许一个 daemon（O_EXCL + pid 存活复核；陈旧锁自动接管） ----
+const LOCK_FILE = path.join(DATA_DIR, 'daemon.lock');
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; }
+}
+function acquireInstanceLock() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = fs.openSync(LOCK_FILE, 'wx', 0o600);
+      fs.writeSync(fd, String(process.pid) + '\n');
+      fs.closeSync(fd);
+      return { ok: true, pid: process.pid };
+    } catch (e) {
+      if (e.code !== 'EEXIST') return { ok: true, pid: process.pid }; // 文件系统异常不阻断启动
+      let old = 0;
+      try { old = Number(fs.readFileSync(LOCK_FILE, 'utf8').trim()); } catch (_) {}
+      if (old && old !== process.pid && pidAlive(old)) return { ok: false, pid: old };
+      try { fs.unlinkSync(LOCK_FILE); } catch (_) {} // 陈旧锁
+    }
+  }
+  return { ok: false, pid: 0 };
+}
+function releaseInstanceLock() {
+  try { if (Number(fs.readFileSync(LOCK_FILE, 'utf8').trim()) === process.pid) fs.unlinkSync(LOCK_FILE); } catch (_) {}
+}
+
+// ---- per-uid / 命名互斥（串行化同一账号或同一存储上的并发操作：签到/巡收/令牌刷新/切号/会话修复）----
+// 语义：同 key 的任务按调用顺序排队执行（不丢弃、不重入）；不同 key 互不阻塞。
+const uidLocks = new Map();
+async function withUidLock(key, fn) {
+  const k = String(key || '');
+  const prev = uidLocks.get(k) || Promise.resolve();
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const chained = prev.then(() => gate);
+  uidLocks.set(k, chained);
+  try {
+    await prev.catch(() => {});
+    return await fn();
+  } finally {
+    release();
+    if (uidLocks.get(k) === chained) uidLocks.delete(k);
+  }
+}
+function uidLockHeld(key) { return uidLocks.has(String(key || '')); }
+
+module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };

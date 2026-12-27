@@ -1,6 +1,6 @@
 {
   "name": "workdaddy-lite",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "WorkDaddy Lite —— WorkBuddy 号池管理工具（账号池 · 会话保留 · 自动签到 · 外部模型）。CDP 注入仅承载 UI 面板，功能全部由本地 daemon 完成。",
   "private": true,
   "license": "AGPL-3.0-or-later",
@@ -8,6 +8,7 @@
   "scripts": {
     "start": "node daemon/daemon.js",
     "relaunch": "bash scripts/relaunch-with-cdp.sh",
-    "stop": "bash scripts/stop.sh"
+    "stop": "bash scripts/stop.sh",
+    "test": "node --test test/unit.test.js"
   }
 }

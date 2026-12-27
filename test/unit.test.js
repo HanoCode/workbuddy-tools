@@ -1,0 +1,282 @@
+'use strict';
+// 单元测试（node --test）：不访问网络、不触碰真实客户端数据（全部在临时目录构造合成数据）
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const cp = require('node:child_process');
+
+const ROOT = path.resolve(__dirname, '..');
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'wd-test-'));
+process.env.WD_DATA_DIR = path.join(TMP, 'data');
+process.env.WD_WB_ROOT = path.join(TMP, 'wb');
+process.env.WD_AUTH_FILE = path.join(TMP, 'auth.info');
+fs.mkdirSync(process.env.WD_DATA_DIR, { recursive: true });
+fs.mkdirSync(process.env.WD_WB_ROOT, { recursive: true });
+
+const core = require('../daemon/core.js');
+const adapter = require('../daemon/adapter.js');
+
+test('withUidLock: 同 key 串行、不同 key 并行', async () => {
+  const order = [];
+  const p1 = core.withUidLock('u1', async () => { order.push('a1'); await core.sleep(40); order.push('a2'); });
+  const p2 = core.withUidLock('u1', async () => { order.push('b'); });
+  const p3 = core.withUidLock('u2', async () => { order.push('c'); });
+  await Promise.all([p1, p2, p3]);
+  assert.strictEqual(order[0], 'a1');
+  assert.ok(order.indexOf('b') > order.indexOf('a2'), 'b 必须在 a 结束后执行');
+  assert.ok(order.indexOf('c') < order.indexOf('a2'), 'c 不同 key 不应被阻塞');
+});
+
+test('单实例锁：同 DATA_DIR 第二实例返回 ok=false', () => {
+  const held = core.acquireInstanceLock();
+  assert.strictEqual(held.ok, true);
+  try {
+    const r = cp.spawnSync(process.execPath, ['-e', 'const c=require(process.argv[1]);process.stdout.write(JSON.stringify(c.acquireInstanceLock()))', path.join(ROOT, 'daemon/core.js')], { env: { ...process.env }, encoding: 'utf8' });
+    const j = JSON.parse(r.stdout || '{}');
+    assert.strictEqual(j.ok, false);
+    assert.ok(j.pid > 0);
+  } finally { core.releaseInstanceLock(); }
+});
+
+test('adapter: 端点双前缀兜底数组', () => {
+  const e = adapter.endpointsFor('checkin');
+  assert.strictEqual(e.length, 2);
+  assert.ok(e.every((x) => x.startsWith('/')));
+  const t = adapter.endpointsFor('taskClaim', { code: 'abc' });
+  assert.ok(t.some((x) => x.includes('/abc/claim')));
+});
+
+test('updater: 下载 + apply + rollback + 语法预检 + 验签 + 路径校验', () => {
+  const repo = path.join(TMP, 'repo1');
+  fs.mkdirSync(repo, { recursive: true });
+  fs.cpSync(path.join(ROOT, 'daemon'), path.join(repo, 'daemon'), { recursive: true });
+  fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(repo, 'package.json'));
+
+  const stage = path.join(TMP, 'stage1');
+  fs.mkdirSync(path.join(stage, 'daemon'), { recursive: true });
+  fs.writeFileSync(path.join(stage, 'daemon', 'adapter.js'), fs.readFileSync(path.join(ROOT, 'daemon', 'adapter.js'), 'utf8') + '\n// STAGED-MARK\n');
+  fs.writeFileSync(path.join(stage, 'daemon', 'staged-new.js'), 'module.exports = 1;\n');
+  const archive = path.join(TMP, 'pkg1.tgz');
+  cp.execFileSync('tar', ['-czf', archive, '-C', stage, 'daemon']);
+  const sha = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  const manifest = {
+    version: '9.9.9', url: 'https://example.test/updates/pkg.tgz', sha256: sha,
+    files: ['daemon/adapter.js', 'daemon/staged-new.js'],
+  };
+  const manifestFile = path.join(TMP, 'manifest1.json');
+  fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+
+  const childScript = `
+const fs=require('fs'),crypto=require('crypto'),path=require('path');
+const repo=process.env.TEST_REPO;
+const u=require(path.join(repo,'daemon','updater.js'));
+const archive=fs.readFileSync(process.env.TEST_ARCHIVE);
+let manifest=JSON.parse(fs.readFileSync(process.env.TEST_MANIFEST,'utf8'));
+const feed='https://example.test/updates/manifest.json';
+const out={};
+(async()=>{
+  if (process.env.TEST_SIGN==='1') {
+    const kp=crypto.generateKeyPairSync('ed25519');
+    const payload=(m)=>m.version+'\\n'+m.url+'\\n'+m.sha256+'\\n'+m.files.join(',');
+    manifest.sig=crypto.sign(null,Buffer.from(payload(manifest)),kp.privateKey).toString('base64');
+    out.cfg=u.setConfig({feed,pubkey:kp.publicKey.export({type:'spki',format:'pem'})});
+    if (process.env.TEST_TAMPER==='1') manifest.version='9.9.10';
+  } else out.cfg=u.setConfig({feed});
+  if (process.env.TEST_BADFILES==='1') manifest.files=['../evil'];
+  globalThis.fetch=async (url)=>{
+    if (String(url)===feed) return {ok:true,status:200,json:async()=>manifest,headers:{get:()=>null}};
+    return {ok:true,status:200,headers:{get:()=>String(archive.length)},body:(async function*(){yield archive;})()};
+  };
+  out.check=await u.check({});
+  if (process.env.TEST_STOP_AFTER_CHECK==='1') { process.stdout.write('JSON:'+JSON.stringify(out)); return; }
+  out.dl=await u.download({});
+  out.apply=u.apply();
+  const adapter=path.join(repo,'daemon','adapter.js');
+  out.markAfterApply=fs.readFileSync(adapter,'utf8').includes('STAGED-MARK');
+  out.probeAfterApply=fs.existsSync(path.join(repo,'daemon','staged-new.js'));
+  out.rb=u.rollback();
+  out.markAfterRb=fs.readFileSync(adapter,'utf8').includes('STAGED-MARK');
+  out.probeAfterRb=fs.existsSync(path.join(repo,'daemon','staged-new.js'));
+  process.stdout.write('JSON:'+JSON.stringify(out));
+})().catch(e=>process.stdout.write('JSON:'+JSON.stringify({fatal:e.message})));`;
+
+  const runChild = (env) => {
+    const r = cp.spawnSync(process.execPath, ['-e', childScript], {
+      env: { ...process.env, TEST_REPO: repo, TEST_ARCHIVE: archive, TEST_MANIFEST: manifestFile, ...env }, encoding: 'utf8', timeout: 30000,
+    });
+    const line = (r.stdout || '').split('\n').find((l) => l.startsWith('JSON:'));
+    assert.ok(line, '子进程无输出: ' + (r.stderr || '').slice(0, 300));
+    return JSON.parse(line.slice(5));
+  };
+
+  // 1) 正常流程 + 验签
+  const ok = runChild({ TEST_SIGN: '1' });
+  assert.strictEqual(ok.cfg.ok, true);
+  assert.strictEqual(ok.check.ok, true, JSON.stringify(ok.check));
+  assert.strictEqual(ok.check.available, true);
+  assert.strictEqual(ok.dl.ok, true, JSON.stringify(ok.dl));
+  assert.strictEqual(ok.apply.ok, true, JSON.stringify(ok.apply));
+  assert.strictEqual(ok.markAfterApply, true);
+  assert.strictEqual(ok.probeAfterApply, true);
+  assert.strictEqual(ok.rb.ok, true);
+  assert.strictEqual(ok.markAfterRb, false);
+  assert.strictEqual(ok.probeAfterRb, false);
+
+  // 2) 清单签名不匹配（签名后篡改 version）→ 拒绝
+  const tampered = runChild({ TEST_SIGN: '1', TEST_TAMPER: '1', TEST_STOP_AFTER_CHECK: '1' });
+  assert.strictEqual(tampered.check.ok, false);
+  assert.match(String(tampered.check.error), /签名/);
+
+  // 3) 清单 files 含 .. → 拒绝
+  const bad = runChild({ TEST_BADFILES: '1', TEST_STOP_AFTER_CHECK: '1' });
+  assert.strictEqual(bad.check.ok, false);
+  assert.match(String(bad.check.error), /非法路径/);
+
+  // 4) 预检：暂存包中 JS 语法错误 → apply 拒绝且不覆盖
+  const repo2 = path.join(TMP, 'repo2');
+  fs.cpSync(repo, repo2, { recursive: true });
+  const stage2 = path.join(TMP, 'stage2');
+  fs.mkdirSync(path.join(stage2, 'daemon'), { recursive: true });
+  fs.writeFileSync(path.join(stage2, 'daemon', 'adapter.js'), fs.readFileSync(path.join(ROOT, 'daemon', 'adapter.js'), 'utf8') + '\n// STAGED-MARK\n');
+  fs.writeFileSync(path.join(stage2, 'daemon', 'staged-new.js'), 'function ( {');
+  const archive2 = path.join(TMP, 'pkg2.tgz');
+  cp.execFileSync('tar', ['-czf', archive2, '-C', stage2, 'daemon']);
+  const sha2 = crypto.createHash('sha256').update(fs.readFileSync(archive2)).digest('hex');
+  const mf2 = path.join(TMP, 'manifest2.json');
+  fs.writeFileSync(mf2, JSON.stringify({ version: '9.9.9', url: 'https://example.test/updates/pkg.tgz', sha256: sha2, files: ['daemon/adapter.js', 'daemon/staged-new.js'] }));
+  fs.mkdirSync(path.join(TMP, 'data2'), { recursive: true });
+  const r2 = cp.spawnSync(process.execPath, ['-e', childScript], {
+    env: { ...process.env, WD_DATA_DIR: path.join(TMP, 'data2'), TEST_REPO: repo2, TEST_ARCHIVE: archive2, TEST_MANIFEST: mf2 }, encoding: 'utf8', timeout: 30000,
+  });
+  const j2 = JSON.parse((r2.stdout || '').split('\n').find((l) => l.startsWith('JSON:')).slice(5));
+  assert.strictEqual(j2.apply.ok, false);
+  assert.match(String(j2.apply.error), /预检失败/, JSON.stringify({ dl: j2.dl, check: j2.check, apply: j2.apply }));
+  assert.strictEqual(fs.readFileSync(path.join(repo2, 'daemon', 'adapter.js'), 'utf8').includes('STAGED-MARK'), false);
+});
+
+test('会话分支：锚点解析与切点（纯函数）', () => {
+  const fork = require('../daemon/session-fork.js');
+  const dir = path.join(process.env.WD_WB_ROOT, 'projects', 'p1');
+  fs.mkdirSync(dir, { recursive: true });
+  const sid = 'sess-aaaa-1111';
+  const lines = [
+    { type: 'message', role: 'user', timestamp: 1766800000000, content: [{ type: 'text', text: '<user_query>第一个问题</user_query>' }] },
+    { type: 'message', role: 'assistant', timestamp: 1766800001000, content: [{ type: 'text', text: '第一个回答' }] },
+    { type: 'message', role: 'user', timestamp: 1766800002000, content: [{ type: 'text', text: '<user_query>第二个问题</user_query>' }] },
+    { type: 'message', role: 'assistant', timestamp: 1766800003000, content: [{ type: 'text', text: '第二个回答' }] },
+  ].map((x) => JSON.stringify(x)).join('\n') + '\n';
+  fs.writeFileSync(path.join(dir, sid + '.jsonl'), lines);
+
+  const anchors = fork.listAnchors(sid);
+  assert.strictEqual(anchors.ok, true);
+  assert.strictEqual(anchors.anchors.length, 4);
+  const p1 = fork.planFork(lines, '#1');
+  assert.strictEqual(p1.ok, true);
+  assert.strictEqual(p1.keep, 1);
+  assert.strictEqual(p1.keptRecords, 1);
+  const p2 = fork.planFork(lines, '#3');
+  assert.strictEqual(p2.ok, true);
+  assert.strictEqual(p2.keep, 3);
+  assert.strictEqual(fork.planFork(lines, '#99').ok, false);
+});
+
+test('用量统计：跨副本去重与按模型聚合 + 解析缓存落盘', async () => {
+  const usage = require('../daemon/usage.js');
+  const pdir = path.join(process.env.WD_WB_ROOT, 'projects', 'p2');
+  fs.mkdirSync(pdir, { recursive: true });
+  const now = Date.now();
+  const mk = (model, input, output) => JSON.stringify({ type: 'message', timestamp: now, model, message: { usage: { input_tokens: input, output_tokens: output } } });
+  const srcId = 'sess-bbbb-2222';
+  const lines = [mk('model-a', 100, 10), mk('model-b', 50, 5)].join('\n') + '\n';
+  fs.writeFileSync(path.join(pdir, srcId + '.jsonl'), lines);
+  // 副本会话（血缘 __copyOf）内容相同 → 应整体排除
+  const copyId = 'sess-cccc-3333';
+  fs.writeFileSync(path.join(pdir, copyId + '.jsonl'), lines);
+  fs.writeFileSync(path.join(process.env.WD_DATA_DIR, 'session-keep.json'), JSON.stringify({ [copyId]: { __copyOf: srcId } }));
+
+  const r = await usage.scanTokens({ days: 7 });
+  assert.ok(r.total.input >= 150, '应计入源会话用量');
+  assert.strictEqual(r.total.input, 150);
+  assert.strictEqual(r.total.output, 15);
+  const ma = r.byModel.find((m) => m.key === 'model-a');
+  assert.ok(ma && ma.input === 100 && ma.output === 10);
+  assert.ok(fs.existsSync(path.join(process.env.WD_DATA_DIR, 'usage-cache.json')), '解析缓存应落盘');
+  // 再扫一次（走持久缓存）结果一致
+  const r2 = await usage.scanTokens({ days: 7 });
+  assert.strictEqual(r2.total.input, 150);
+});
+
+test('令牌刷新落盘保护：备份指纹变化时放弃写回', () => {
+  const keyring = require('../daemon/keyring.js');
+  const accounts = path.join(process.env.WD_DATA_DIR, 'accounts');
+  fs.mkdirSync(accounts, { recursive: true });
+  const f = path.join(accounts, 'u-test.info');
+  fs.writeFileSync(f, JSON.stringify({ auth: {} }), { mode: 0o600 });
+  const before = fs.readFileSync(f, 'utf8');
+  const r = keyring.persistTokens('u-test', { accessToken: 'a', refreshToken: 'b', expiresIn: 3600, expectSig: 'stale-signature' });
+  assert.strictEqual(r, false);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), before);
+  assert.strictEqual(keyring.authFileSig('u-test'), keyring.authFileSig('u-test'));
+});
+
+test('限时免费额度：活动目录解析、百分比换算、重置时间归一化与失效降噪', async () => {
+  const fq = require('../daemon/free-quota.js');
+  const cfg = {
+    data: {
+      models: [{ id: 'hy4.1-flash', name: 'Hy4.1 flash' }],
+      modelPromotions: [
+        { id: 'free-trial', enabled: true, kind: 'discount', badge: { label: '限时免费' },
+          hover: { textZh: '每日赠送免费额度' },
+          schedule: { validUntil: '2027-02-01T00:00:00+08:00' },
+          matchers: [{ date_range: { start: '2026-12-01', end: '2027-01-31' } }],
+          modelIds: ['hy4flash-free', 'hy4.1-flash'] },
+        { id: 'paid-sale', enabled: true, badge: { label: '限时折扣' }, modelIds: ['paid-model'] },
+      ],
+      productFeaturesConfig: { ModelRateLimitCap: { lines: [
+        { displayName: 'Hy4 flash', freeId: 'hy4flash-free', paidId: 'hy4flash' },
+      ] } },
+    },
+  };
+  const cat = fq.parseCatalog(cfg);
+  assert.ok(cat && cat.source === 'official');
+  assert.deepStrictEqual(cat.modelIds, ['hy4flash-free', 'hy4.1-flash']);
+  assert.strictEqual(cat.promotions.length, 1);
+  assert.strictEqual(cat.promotions[0].validUntil, '2027-02-01T00:00:00+08:00');
+  assert.strictEqual(cat.nameById['hy4flash-free'], 'Hy4 flash');
+  assert.strictEqual(cat.nameById['hy4.1-flash'], 'Hy4.1 flash');
+  assert.strictEqual(fq.parseCatalog({ data: {} }), null);
+
+  assert.strictEqual(fq.normalizeReset(1798444075), 1798444075000);
+  assert.strictEqual(fq.normalizeReset(1798444075000), 1798444075000);
+  assert.strictEqual(fq.normalizeReset(0), 0);
+  assert.strictEqual(fq.normalizeReset('bad'), 0);
+
+  const orig = adapter.officialJson;
+  try {
+    adapter.officialJson = async () => ({ ok: true, data: { models: [
+      { model: 'hy4.1-flash', percent: 73, reset_at: 1798444075, status: 'normal' },
+      { model: 'hy4flash-free', percent: 100, reset_at: 0, status: 'exhausted', shared_models: ['a', 'b'] },
+    ] } });
+    const r = await fq.queryUid('u-fq', cat.modelIds, cat);
+    assert.strictEqual(r.ok, true);
+    assert.strictEqual(r.models.length, 2);
+    assert.strictEqual(r.models[0].remaining, 27);
+    assert.strictEqual(r.models[0].resetAt, 1798444075000);
+    assert.strictEqual(r.models[0].promotion.id, 'free-trial');
+    assert.strictEqual(r.models[1].remaining, 0);
+    assert.deepStrictEqual(r.models[1].sharedModels, ['a', 'b']);
+    assert.strictEqual(fq.summarize([{ ok: true, authFailed: false, models: r.models }]).exhausted, 1);
+
+    adapter.officialJson = async () => ({ ok: false, authFailed: true, error: '令牌失效', code: 'auth_failed' });
+    const bad = await fq.queryUid('u-fq', cat.modelIds, cat);
+    assert.strictEqual(bad.ok, false);
+    assert.strictEqual(bad.authFailed, true);
+    assert.strictEqual(fq.summarize([bad]).authFailed, 1);
+    assert.ok(!JSON.stringify(bad).includes('Bearer'), '结果不得包含令牌');
+  } finally { adapter.officialJson = orig; }
+});
+
+test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {} });

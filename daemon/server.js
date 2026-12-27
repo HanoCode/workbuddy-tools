@@ -4,7 +4,53 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const crypto = require('node:crypto');
 const { DATA_DIR, log, nowStr } = require('./core.js');
+
+// 扩展路由表：[方法, 路径, handler 名, 可选参数提取键]
+const EXT_ROUTES = [
+  ['GET', '/api/capabilities', 'capabilities'],
+  ['GET', '/api/token/keepalive', 'tokenKeepaliveStatus'],
+  ['POST', '/api/token/keepalive/run', 'tokenKeepaliveRun'],
+  ['POST', '/api/growth/keepalive', 'growthKeepalive'],
+  ['GET', '/api/growth/keepalive/status', 'growthKeepaliveStatus'],
+  ['POST', '/api/growth/action', 'growthAction'],
+  ['GET', '/api/usage', 'usageReport'],
+  ['POST', '/api/usage/sync', 'usageSync'],
+  ['GET', '/api/free-quota', 'freeQuota'],
+  ['GET', '/api/free-quota/catalog', 'freeQuotaCatalog'],
+  ['POST', '/api/free-quota/refresh', 'freeQuota'],
+  ['GET', '/api/session/anchors', 'sessionAnchors', 'id'],
+  ['POST', '/api/session/fork', 'sessionFork'],
+  ['GET', '/api/session/inspect', 'sessionInspect'],
+  ['POST', '/api/session/repair', 'sessionRepair'],
+  ['POST', '/api/session/cwd-repair', 'cwdRepair'],
+  ['GET', '/api/session/dirty', 'dirtyList', 'uid'],
+  ['GET', '/api/pins', 'pinsState'],
+  ['POST', '/api/pins/sync', 'pinsSync'],
+  ['GET', '/api/housekeeping', 'housekeepingScan'],
+  ['POST', '/api/housekeeping/prune', 'housekeepingPrune'],
+  ['GET', '/api/ratelimit', 'rateLimitList'],
+  ['POST', '/api/ratelimit/report', 'rateLimitReport'],
+  ['POST', '/api/ratelimit/clear', 'rateLimitClear'],
+  ['GET', '/api/sleep-mode', 'sleepStatus'],
+  ['POST', '/api/sleep-mode', 'sleepSet'],
+  ['POST', '/api/sleep-now', 'sleepNow'],
+  ['GET', '/api/autostart', 'autostartStatus'],
+  ['POST', '/api/autostart', 'autostartSet'],
+  ['GET', '/api/update/status', 'updateStatus'],
+  ['POST', '/api/update/config', 'updaterConfig'],
+  ['POST', '/api/update/check', 'updateCheck'],
+  ['POST', '/api/update/download', 'updateDownload'],
+  ['POST', '/api/update/apply', 'updateApply'],
+  ['POST', '/api/update/rollback', 'updateRollback'],
+  ['GET', '/api/apps', 'discoveredApps'],
+  ['POST', '/api/apps/target', 'setAppTarget'],
+  ['GET', '/api/persona', 'personaInfo'],
+  ['POST', '/api/persona/config', 'personaConfig'],
+  ['POST', '/api/persona/capture', 'personaCapture', 'id'],
+  ['POST', '/api/persona/restore', 'personaRestore', 'id'],
+];
 
 const ORIGIN_RE = /^(file:|null$)|^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$|(\.|^)(workbuddy|codebuddy)\.(cn|ai)$/i;
 
@@ -28,7 +74,7 @@ function createServer({ port, token, handlers }) {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(body);
     };
-    const needToken = !(p === '/api/status' || p === '/console' || p === '/api/summary');
+    const needToken = !(p === '/api/status' || p === '/api/ping' || p === '/console' || p === '/api/summary');
     if (needToken) {
       const sup = Buffer.from(String(req.headers['x-workdaddy-token'] || ''));
       const exp = Buffer.from(String(token));
@@ -37,6 +83,8 @@ function createServer({ port, token, handlers }) {
 
     try {
       if (req.method === 'GET' && p === '/api/status') return json(200, await handlers.status());
+      // 轻量存活探针（watchdog 使用；无敏感信息）；与业务接口 /api/health?id= 区分
+      if (req.method === 'GET' && p === '/api/ping') return json(200, { ok: true, pid: process.pid, uptime: Math.round(process.uptime()) });
       // 控制台只读汇总（公开、不含任何凭据；操作类端点仍需 token）
       if (req.method === 'GET' && p === '/api/summary') return json(200, await handlers.summary());
       if (req.method === 'GET' && p === '/api/accounts') return json(200, { ok: true, ...(await handlers.accounts()) });
@@ -156,6 +204,13 @@ function createServer({ port, token, handlers }) {
         const r = handlers.modelsCcSwitchImport(j);
         return json(r.ok ? 200 : 400, r);
       }
+      if (req.method === 'GET' && p === '/api/models/magpie') return json(200, handlers.modelsMagpieScan());
+      if (req.method === 'POST' && p === '/api/models/magpie/import') {
+        const body = await readBody(req, 256 * 1024);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        const r = handlers.modelsMagpieImport(j);
+        return json(r.ok ? 200 : 400, r);
+      }
       if (req.method === 'POST' && p === '/api/models/fetch') {
         const body = await readBody(req, 16 * 1024);
         let patch = {}; try { patch = JSON.parse(body || '{}'); } catch (_) {}
@@ -224,6 +279,22 @@ function createServer({ port, token, handlers }) {
         return json(r.ok ? 200 : 400, r);
       }
 
+      // ---- 扩展能力路由（表驱动：METHOD 路径 → handlers 方法名；GET 取 query，POST 取 JSON body） ----
+      const ext = EXT_ROUTES.find((r) => r[0] === req.method && r[1] === p);
+      if (ext) {
+        const fn = handlers[ext[2]];
+        if (typeof fn !== 'function') return json(501, { ok: false, error: '该能力未接线: ' + ext[2] });
+        let params = {};
+        if (req.method === 'GET') { for (const [k, v] of url.searchParams.entries()) params[k] = v; }
+        else {
+          const raw = await readBody(req, 64 * 1024).catch(() => '');
+          if (raw) { try { params = JSON.parse(raw) || {}; } catch (_) { params = {}; } }
+        }
+        const r = (ext[3] ? await fn(params[ext[3]]) : await fn(params));
+        const code = r && r.ok === false ? 400 : 200;
+        return json(code, r && typeof r === 'object' ? r : { ok: !!r, result: r });
+      }
+
       if (req.method === 'GET' && (p === '/console' || p === '/console/')) return serveConsole(res);
       return json(404, { ok: false, error: 'not found' });
     } catch (e) {
@@ -252,7 +323,13 @@ function readBody(req, limit = 1024 * 1024) {
 // 完整控制台（单页、无构建链）：总览/账号/成长/模型/自动化 五页签。
 // 只读汇总（/api/summary）免 token；数据页与操作类需粘贴本机 token（存 localStorage）。
 function serveConsole(res) {
-  res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+  const nonce = crypto.randomBytes(16).toString('base64');
+  res.writeHead(200, {
+    'Content-Type': 'text/html; charset=utf-8',
+    'Content-Security-Policy': `default-src 'none'; style-src 'unsafe-inline'; script-src 'nonce-${nonce}'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'`,
+    'X-Content-Type-Options': 'nosniff',
+    'Referrer-Policy': 'no-referrer',
+  });
   res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>WorkDaddy Lite · 控制台</title><style>
 :root{--bg:#f5f5f7;--card:#fff;--tx:#1d1d1f;--t2:#6e6e73;--t3:#a1a1a6;--ln:rgba(0,0,0,.08);--ac:#0066cc;--ok:#248a3d;--okbg:rgba(52,199,89,.14);--er:#d70015;--erbg:rgba(255,59,48,.10);--coin:#d19a00}
@@ -292,13 +369,13 @@ input{width:280px}
 <div class="hint">数据全部保留在本机；daemon 仅监听 127.0.0.1。总览/账号公开只读；成长/模型/自动化需要本机 token（下方设置页保存）。</div>
 <input id="tk" type="password" placeholder="粘贴 API token（WorkDaddy/.api-token）以解锁数据页与操作" style="width:100%;max-width:520px;margin-top:10px;display:block">
 <button class="btn" id="tk-save" style="margin-top:8px">保存 token 到本机</button>
-</div><script>
+</div><script nonce="${nonce}">
 const COIN='<svg class="coin" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.5 3.2c.35 0 .66.23.77.56l1.14 3.32a2.8 2.8 0 0 0 1.72 1.72l3.32 1.14a.81.81 0 0 1 0 1.53l-3.32 1.14a2.8 2.8 0 0 0-1.72 1.72l-1.14 3.32a.81.81 0 0 1-1.53 0l-1.14-3.32a2.8 2.8 0 0 0-1.72-1.72l-3.32-1.14a.81.81 0 0 1 0-1.53l3.32-1.14a2.8 2.8 0 0 0 1.72-1.72l1.14-3.32c.11-.33.42-.56.77-.56Z"/><path d="M18.6 14.4c.23 0 .44.15.51.37l.63 1.83c.08.22.25.4.47.47l1.83.63a.54.54 0 0 1 0 1.02l-1.83.63a.76.76 0 0 0-.47.47l-.63 1.83a.54.54 0 0 1-1.02 0l-.63-1.83a.76.76 0 0 0-.47-.47l-1.83-.63a.54.54 0 0 1 0-1.02l1.83-.63a.76.76 0 0 0 .47-.47l.63-1.83c.07-.22.28-.37.51-.37Z"/></svg>';
 const $=id=>document.getElementById(id);const TK=()=>localStorage.getItem('wd-token')||'';
 const fmt=ts=>ts?new Date(ts).toLocaleString('zh-CN',{hour12:false}):'—';
 const fmtC=n=>n==null?'—':COIN+(n>=10000?(n/1000).toFixed(1)+'k':String(Math.round(n)));
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const PAGES=['总览','账号池','成长','模型','自动化'];
+const PAGES=['总览','账号池','成长','用量','会话','模型','自动化','系统'];
 let cur='总览';
 function renderTabs(){ $('tabs').innerHTML=PAGES.map(p=>'<button class="tab'+(p===cur?' on':'')+'" data-p="'+p+'">'+p+'</button>').join('');
   $('tabs').querySelectorAll('.tab').forEach(b=>b.addEventListener('click',()=>{cur=b.dataset.p;renderTabs();show(cur);}));}
@@ -388,7 +465,90 @@ async function showAuto(){
     $('tg').addEventListener('click',async()=>{try{const r=await j('/api/scheduler/toggle',{method:'POST',body:JSON.stringify({enabled:!s.enabled})});alert2(r.enabled?'已开启':'已关闭',true);showAuto();}catch(e){alert2(e.message,false);}});
   }catch(e){$('page').innerHTML='<div class="lock"><span class="err">'+esc(e.message)+'</span></div>';}
 }
-const SHOW={ '总览':showSummary,'账号池':showSummary,'成长':showGrowth,'模型':showModels,'自动化':showAuto };
+// ---- 用量 ----
+async function showUsage(){
+  if(!TK()){$('page').innerHTML=needToken();return;}
+  setSub('用量统计（Token 扫本地会话记录 · 积分来自官方用量接口同步）');
+  try{
+    const d=await j('/api/usage?days=7');const t=d.token||{},tt=t.total||{},c=d.credit||{};
+    const tkMin=n=>(Number(n)||0)>=10000?(n/1000).toFixed(1)+'k':String(Math.round(n||0));
+    const dayRows=(t.byDay||[]).slice(0,10).map(x=>'<tr><td>'+esc(x.key)+'</td><td style="text-align:right">'+tkMin(x.input)+'</td><td style="text-align:right">'+tkMin(x.output)+'</td><td style="text-align:right">'+tkMin(x.cacheRead)+'</td><td style="text-align:right">'+x.calls+'</td></tr>').join('');
+    const modRows=(t.byModel||[]).slice(0,8).map(x=>'<tr><td>'+esc(x.key)+'</td><td style="text-align:right">'+tkMin(x.input+x.output+x.cacheWrite)+'</td><td style="text-align:right">'+x.calls+'</td></tr>').join('');
+    const accRows=(t.byAccount||[]).map(x=>'<tr><td>'+esc(x.nickname||x.key)+'</td><td style="text-align:right">'+tkMin(x.input+x.output+x.cacheWrite)+'</td><td style="text-align:right">'+x.calls+'</td></tr>').join('');
+    const crRows=(c.byDay||[]).slice(0,10).map(x=>'<tr><td>'+esc(x.key)+'</td><td style="text-align:right">'+fmtC(x.credit)+'</td><td style="text-align:right">'+x.calls+'</td></tr>').join('');
+    $('page').innerHTML='<div class="grid">'+
+      '<div class="card"><div class="k">Token 总量（7天）</div><div class="v">'+tkMin(tt.total)+' <small>'+tt.calls+' 次调用</small></div></div>'+
+      '<div class="card"><div class="k">输入 / 输出</div><div class="v" style="font-size:16px">'+tkMin(tt.input)+' / '+tkMin(tt.output)+'</div></div>'+
+      '<div class="card"><div class="k">缓存读 / 写</div><div class="v" style="font-size:16px">'+tkMin(tt.cacheRead)+' / '+tkMin(tt.cacheWrite)+'</div></div>'+
+      '<div class="card"><div class="k">积分消耗（已同步）</div><div class="v">'+fmtC((c.total||{}).credit)+' <small>'+((c.total||{}).calls||0)+' 次</small></div></div></div>'+
+      '<h2>按天 · Token</h2><table><thead><tr><th>日期</th><th style="text-align:right">输入</th><th style="text-align:right">输出</th><th style="text-align:right">缓存读</th><th style="text-align:right">调用</th></tr></thead><tbody>'+(dayRows||'<tr><td colspan=5 style="color:var(--t3)">暂无用量记录</td></tr>')+'</tbody></table>'+
+      '<h2>按模型 · Token</h2><table><thead><tr><th>模型</th><th style="text-align:right">Token</th><th style="text-align:right">调用</th></tr></thead><tbody>'+(modRows||'<tr><td colspan=3 style="color:var(--t3)">—</td></tr>')+'</tbody></table>'+
+      '<h2>按账号 · Token</h2><table><thead><tr><th>账号</th><th style="text-align:right">Token</th><th style="text-align:right">调用</th></tr></thead><tbody>'+(accRows||'<tr><td colspan=3 style="color:var(--t3)">—</td></tr>')+'</tbody></table>'+
+      '<h2>按天 · 积分</h2><table><thead><tr><th>日期</th><th style="text-align:right">积分</th><th style="text-align:right">调用</th></tr></thead><tbody>'+(crRows||'<tr><td colspan=3 style="color:var(--t3)">尚未同步积分用量</td></tr>')+'</tbody></table>'+
+      '<div style="display:flex;gap:8px;margin-top:12px"><button class="btn pri" id="usync">同步积分用量（7天）</button></div>';
+    $('usync').addEventListener('click',async()=>{$('usync').disabled=true;$('usync').textContent='同步中…';try{const r=await j('/api/usage/sync',{method:'POST',body:JSON.stringify({days:7})});alert2('同步 '+((r.results||[]).filter(x=>x.ok).length)+'/'+((r.results||[]).length)+' 账号',true);showUsage();}catch(e){$('usync').disabled=false;alert2(e.message,false);}});
+  }catch(e){$('page').innerHTML='<div class="lock"><span class="err">'+esc(e.message)+'</span></div>';}
+}
+// ---- 会话 ----
+async function showSessions(){
+  if(!TK()){$('page').innerHTML=needToken();return;}
+  setSub('会话：分支 / 副本冲突修复 / 备份体检回收 / 目录修复 / 置顶');
+  try{
+    const ins=await j('/api/session/inspect');const hk=await j('/api/housekeeping');
+    const sum=ins.summary||{};
+    const bad=(ins.items||[]).slice(0,12).map(x=>'<tr><td>'+esc(String(x.newId).slice(0,8))+'</td><td>'+esc(x.status)+'</td><td>'+esc(x.targetUid.slice(0,8))+'</td></tr>').join('');
+    const hrows=(hk.rows||[]).slice(0,10).map(x=>'<tr><td>'+esc(String(x.id).slice(0,8))+'</td><td style="text-align:right">'+(x.bytes/1048576).toFixed(1)+' MB</td><td style="text-align:right">'+x.files+'</td></tr>').join('');
+    $('page').innerHTML='<h2>会话分支 <span style="font-weight:400;font-size:12px;color:var(--t3)">从某条消息处切出新会话，源会话不变</span></h2>'+
+      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><input id="fork-id" placeholder="会话 ID（jsonl 文件名）" style="width:360px"><button class="btn" id="fork-load">查看锚点</button></div><div id="fork-out"></div>'+
+      '<h2>副本健康 <span style="font-weight:400;font-size:12px;color:var(--t3)">血缘副本 '+ins.total+' 个 · 正常 '+(ins.okCount||0)+'</span></h2>'+
+      (bad?'<table><thead><tr><th>副本</th><th>问题</th><th>目标账号</th></tr></thead><tbody>'+bad+'</tbody></table>':'<div class="card" style="color:var(--t3)">全部副本正常</div>')+
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="rep-dry">修复预览</button><button class="btn pri" id="rep-go">执行修复</button><button class="btn" id="cwd-dry">目录修复预览</button><button class="btn" id="cwd-go">执行目录修复</button></div>'+
+      '<h2>会话备份体检 <span style="font-weight:400;font-size:12px;color:var(--t3)">modify_backup_v2 体积（默认单会话上限 2GB）</span></h2>'+
+      '<div class="card" style="margin-bottom:8px">共 '+hk.sessions+' 个会话有快照 · 合计 '+(hk.totalBytes/1048576).toFixed(1)+' MB</div>'+
+      (hrows?'<table><thead><tr><th>会话</th><th style="text-align:right">快照体积</th><th style="text-align:right">文件数</th></tr></thead><tbody>'+hrows+'</tbody></table>':'')+
+      '<div style="display:flex;gap:8px;margin-top:10px"><button class="btn" id="hk-dry">回收预览</button><button class="btn pri" id="hk-go">执行回收</button></div>'+
+      '<div class="hint">回收只删除「修改前快照」本身（modify_backup_meta + modify_backup_v2），不碰消息/任务/产物；只处理 1 小时未变动的会话。</div>';
+    $('fork-load').addEventListener('click',async()=>{const id=$('fork-id').value.trim();if(!id)return;
+      try{const r=await j('/api/session/anchors?id='+encodeURIComponent(id));
+        $('fork-out').innerHTML='<div class="rows" style="margin-top:8px">'+(r.anchors||[]).map(a=>'<div class="row"><span class="k">#'+a.n+' · '+esc(a.role)+' · '+esc(a.preview)+'</span><button class="btn" data-fk="'+a.n+'">从此分支</button></div>').join('')+'</div>';
+        $('fork-out').querySelectorAll('[data-fk]').forEach(b=>b.addEventListener('click',async()=>{b.disabled=true;try{const f=await j('/api/session/fork',{method:'POST',body:JSON.stringify({id:id,until:b.dataset.fk})});alert2('已分支 → 新会话 '+(f.newId||'').slice(0,8)+'（保留 '+f.keep+' 条，丢弃 '+f.drop+' 条）',true);showSessions();}catch(e){b.disabled=false;alert2(e.message,false);}}));
+      }catch(e){$('fork-out').innerHTML='<div class="card"><span class="err">'+esc(e.message)+'</span></div>';}});
+    $('rep-dry').addEventListener('click',async()=>{try{const r=await j('/api/session/repair',{method:'POST',body:JSON.stringify({dryRun:true})});alert2('预览：可修复 '+((r.repaired||[]).length)+' · 仅报告 '+((r.reported||[]).length),true);}catch(e){alert2(e.message,false);}});
+    $('rep-go').addEventListener('click',async()=>{if(!confirm('执行副本修复？（缺失/损坏的副本 jsonl 将从源会话重建，损坏原文件先备份）'))return;try{const r=await j('/api/session/repair',{method:'POST',body:JSON.stringify({dryRun:false,confirm:true})});alert2('已修复 '+((r.repaired||[]).length)+' 个',true);showSessions();}catch(e){alert2(e.message,false);}});
+    $('cwd-dry').addEventListener('click',async()=>{try{const r=await j('/api/session/cwd-repair',{method:'POST',body:JSON.stringify({dryRun:true})});alert2('扫描 '+r.scanned+' · 可重建 '+r.repaired+' · 跳过 '+r.skipped,true);}catch(e){alert2(e.message,false);}});
+    $('cwd-go').addEventListener('click',async()=>{try{const r=await j('/api/session/cwd-repair',{method:'POST',body:JSON.stringify({dryRun:false,confirm:true})});alert2('已恢复 '+r.repaired+' 个目录',true);}catch(e){alert2(e.message,false);}});
+    $('hk-dry').addEventListener('click',async()=>{try{const r=await j('/api/housekeeping/prune',{method:'POST',body:JSON.stringify({dryRun:true})});alert2('可回收 '+((r.pruned||[]).length)+' 个会话 · 释放 '+(r.freedBytes/1048576).toFixed(1)+' MB',true);}catch(e){alert2(e.message,false);}});
+    $('hk-go').addEventListener('click',async()=>{if(!confirm('执行回收？只删修改前快照，不碰会话内容。'))return;try{const r=await j('/api/housekeeping/prune',{method:'POST',body:JSON.stringify({dryRun:false,confirm:true})});alert2('已回收 '+((r.pruned||[]).length)+' 个 · 释放 '+(r.freedBytes/1048576).toFixed(1)+' MB',true);showSessions();}catch(e){alert2(e.message,false);}});
+  }catch(e){$('page').innerHTML='<div class="lock"><span class="err">'+esc(e.message)+'</span></div>';}
+}
+// ---- 系统 ----
+async function showSystem(){
+  if(!TK()){$('page').innerHTML=needToken();return;}
+  setSub('系统：能力自检 / 令牌保活 / 限流 / 休眠 / 自启 / 更新 / 客户端路径');
+  try{
+    const cap=await j('/api/capabilities');const tk=await j('/api/token/keepalive');const rl=await j('/api/ratelimit');const sl=await j('/api/sleep-mode');const as=await j('/api/autostart');const up=await j('/api/update/status');const app=await j('/api/apps');
+    const capRows=(cap.items||[]).map(x=>'<div class="row"><span class="k"><b>'+esc(x.label)+'</b><span class="d">'+esc(x.detail)+'</span></span>'+(x.status==='ok'?'<span class="tag t-ok">正常</span>':x.status==='degraded'?'<span class="tag t-g">降级</span>':'<span class="tag t-er">不可用</span>')+'</div>').join('');
+    const tkRows=Object.entries(tk.accounts||{}).map(([uid,v])=>'<div class="row"><span class="k"><b>'+esc(v.nickname)+'</b><span class="d">'+(v.expiresAt?('有效期至 '+fmt(v.expiresAt)+' · 剩 '+v.remainingHours+'h'):'有效期未知')+(v.error?' · '+esc(v.error):'')+'</span></span>'+(v.ok?'<span class="tag t-ok">正常</span>':'<span class="tag t-er">需重登</span>')+'</div>').join('');
+    const rlRows=(rl.items||[]).map(x=>'<div class="row"><span class="k"><b>'+esc(x.modelId)+'</b><span class="d">code '+x.reasonCode+' · '+(x.resetAt?('预计解封 '+fmt(x.resetAt)+'（剩 '+x.remainingMin+' 分钟）'):'解封时间未知')+(x.global?' · 模型全局':'')+'</span></span></div>').join('');
+    const appRows=(app.apps||[]).map(a=>'<div class="row"><span class="k"><b>'+esc(a.name)+'</b><span class="d">'+esc(a.bin)+'</span></span><span class="tag t-g">'+esc(a.profile)+'</span></div>').join('');
+    $('page').innerHTML='<h2>能力自检 <span style="font-weight:400;font-size:12px;color:var(--t3)">正常 '+cap.summary.ok+' · 降级 '+cap.summary.degraded+' · 不可用 '+cap.summary.down+'</span></h2><div class="rows">'+capRows+'</div>'+
+      '<h2>令牌保活 <span style="font-weight:400;font-size:12px;color:var(--t3)">到期前自动刷新并落盘</span></h2><div class="rows">'+(tkRows||'<div class="row"><span class="k" style="color:var(--t3)">无账号</span></div>')+'</div>'+
+      '<div style="margin-top:8px"><button class="btn pri" id="tkg">立即保活一轮</button></div>'+
+      '<h2>模型限流 <span style="font-weight:400;font-size:12px;color:var(--t3)">进行中 '+rl.active+' 条</span></h2>'+(rlRows?'<div class="rows">'+rlRows+'</div>':'<div class="card" style="color:var(--t3)">当前无进行中的限流记录</div>')+
+      '<h2>防休眠</h2><div class="rows"><div class="row"><span class="k"><b>'+(sl.mode==='allow'?'允许休眠':sl.mode==='keep'?'持续阻止休眠':'任务期间阻止休眠')+'</b><span class="d">'+(sl.preventing?'电源断言生效中':'未生效')+'</span></span>'+
+      '<button class="btn" data-sleep="allow">允许</button><button class="btn" data-sleep="keep">持续阻止</button><button class="btn" data-sleep="until-done">任务期间</button></div></div>'+
+      '<h2>开机自启</h2><div class="rows"><div class="row"><span class="k"><b>'+(as.enabled?'已开启':'未开启')+'</b><span class="d">'+esc(as.platform)+' · '+esc(as.label||'')+'</span></span><button class="btn" id="as-toggle">'+(as.enabled?'关闭':'开启')+'</button></div></div>'+
+      '<h2>自动更新 <span style="font-weight:400;font-size:12px;color:var(--t3)">当前 v'+esc(up.current)+'</span></h2><div class="rows"><div class="row"><span class="k">清单地址<input id="up-feed" placeholder="https://.../manifest.json" value="'+esc(up.feed||'')+'" style="width:100%;max-width:420px;display:block;margin-top:4px"></span><button class="btn" id="up-save">保存</button><button class="btn" id="up-check">检查更新</button></div></div><div id="up-out"></div>'+
+      '<h2>客户端路径发现</h2><div class="rows">'+(appRows||'<div class="row"><span class="k err">未发现客户端</span></div>')+'</div>'+
+      '<div class="hint">官方更新可能改变取钥绑定/HTTP 端点/会话库结构：此页能力矩阵按项显示 正常/降级/不可用，便于快速定位。</div>';
+    $('tkg').addEventListener('click',async()=>{$('tkg').disabled=true;try{const r=await j('/api/token/keepalive/run',{method:'POST',body:JSON.stringify({})});alert2('刷新 '+(r.summary.refreshed||0)+' · 有效 '+(r.summary.fresh||0)+' · 失败 '+(r.summary.failed||0),true);showSystem();}catch(e){$('tkg').disabled=false;alert2(e.message,false);}});
+    $('page').querySelectorAll('[data-sleep]').forEach(b=>b.addEventListener('click',async()=>{try{await j('/api/sleep-mode',{method:'POST',body:JSON.stringify({mode:b.dataset.sleep})});showSystem();}catch(e){alert2(e.message,false);}}));
+    $('as-toggle').addEventListener('click',async()=>{try{const r=await j('/api/autostart',{method:'POST',body:JSON.stringify({enabled:!as.enabled})});alert2(r.ok===false?(r.error||'失败'):(r.enabled?'已开启自启':'已关闭自启'),r.ok!==false);showSystem();}catch(e){alert2(e.message,false);}});
+    $('up-save').addEventListener('click',async()=>{try{await j('/api/update/config',{method:'POST',body:JSON.stringify({feed:$('up-feed').value.trim()})});alert2('已保存',true);}catch(e){alert2(e.message,false);}});
+    $('up-check').addEventListener('click',async()=>{try{const r=await j('/api/update/check',{method:'POST',body:JSON.stringify({})});$('up-out').innerHTML='<div class="card" style="margin-top:8px">'+(r.available?'发现新版本 v'+esc(r.latest)+' <button class="btn" id="up-dl">下载并校验</button>':'已是最新（'+esc(r.current)+'）')+'</div>';const dl=$('up-dl');if(dl)dl.addEventListener('click',async()=>{dl.disabled=true;dl.textContent='下载中…';try{const x=await j('/api/update/download',{method:'POST',body:JSON.stringify({})});if(x.ok){alert2('已下载并校验，点「应用」后重启 daemon',true);$('up-out').innerHTML='<div class="card" style="margin-top:8px">已暂存 v'+esc(x.staged.version)+' <button class="btn pri" id="up-apply">应用更新</button></div>';$('up-apply').addEventListener('click',async()=>{try{const a=await j('/api/update/apply',{method:'POST',body:JSON.stringify({confirm:true})});alert2(a.ok?'已应用，请重启 daemon':'应用失败: '+(a.error||''),a.ok);}catch(e){alert2(e.message,false);}});}else alert2(x.error||'下载失败',false);}catch(e){dl.disabled=false;alert2(e.message,false);}});}catch(e){alert2(e.message||'检查失败',false);}});
+  }catch(e){$('page').innerHTML='<div class="lock"><span class="err">'+esc(e.message)+'</span></div>';}
+}
+const SHOW={ '总览':showSummary,'账号池':showSummary,'成长':showGrowth,'用量':showUsage,'会话':showSessions,'模型':showModels,'自动化':showAuto,'系统':showSystem };
 function show(p){ (SHOW[p]||showSummary)().catch(e=>{ $('page').innerHTML='<div class="lock"><span class="err">'+esc(e.message)+'</span></div>'; }); }
 $('tk-save').addEventListener('click',()=>{localStorage.setItem('wd-token',$('tk').value.trim());alert2('token 已保存到本机 localStorage',true);show(cur);});
 $('tk').value=TK();

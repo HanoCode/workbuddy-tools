@@ -4,18 +4,19 @@
 const { exec } = require('node:child_process');
 const { IS_MAC, log } = require('./core.js');
 
-const DEFAULT_APP_BIN = '/Applications/WorkBuddy.app/Contents/MacOS/Electron';
 
 function appBinFor({ appBin } = {}) {
-  return appBin || process.env.WD_APP_BIN || DEFAULT_APP_BIN;
+  // 路径自动发现：显式参数 → WD_APP_BIN → workbuddy-target.json → 扫描 /Applications 等（见 appdiscover.js）
+  return appBin || require('./appdiscover.js').resolveAppBin({ profile: 'workbuddy-cn' }) || '/Applications/WorkBuddy.app/Contents/MacOS/Electron';
 }
 
 function sleep(ms) { return new Promise((r) => setTimeout(r, ms)); }
 
 // 优雅退出官方客户端（osascript quit → 兜底精确 pkill 安装路径）
 async function quitClient(appBin) {
-  const bin = appBin || DEFAULT_APP_BIN;
-  const appName = bin.includes('WorkBuddy AI') ? 'WorkBuddy AI' : 'WorkBuddy';
+  const bin = appBin || appBinFor();
+  const base = String(bin || '');
+  const appName = /WorkBuddy\s*AI\.app/i.test(base) ? 'WorkBuddy AI' : /CodeBuddy/.test(base) ? 'CodeBuddy' : 'WorkBuddy';
   await new Promise((r) => { exec(`osascript -e 'quit app "${appName}"'`, () => r()); });
   for (let i = 0; i < 20; i++) {
     await sleep(500);

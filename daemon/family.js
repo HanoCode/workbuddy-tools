@@ -38,12 +38,21 @@ function registry() {
     byId[id] = Object.assign({}, byId[id] || { authFile: '', appBin: '' }, patch, { id });
   }
   const selfPort = Number(process.env.WBSWITCH_PORT || 47832);
-  return Object.values(byId).map((e) => ({
-    ...e,
-    installed: (e.appBin && fs.existsSync(e.appBin)) || (e.authFile && fs.existsSync(e.authFile)),
-    isSelf: Number(e.apiPort) === selfPort,
-    pidFile: path.join(e.dataDir, 'workdaddy-lite.pid'),
-  }));
+  const disc = require('./appdiscover.js');
+  return Object.values(byId).map((e) => {
+    // 路径自动发现：内置路径不存在时按 profile 扫描（企业专享版 / 非默认安装位置也能用）
+    let appBin = e.appBin;
+    if (!appBin || !fs.existsSync(appBin)) {
+      try { appBin = disc.resolveAppBin({ profile: e.id }) || appBin; } catch (_) {}
+    }
+    return {
+      ...e,
+      appBin,
+      installed: (appBin && fs.existsSync(appBin)) || (e.authFile && fs.existsSync(e.authFile)),
+      isSelf: Number(e.apiPort) === selfPort,
+      pidFile: path.join(e.dataDir, 'workdaddy-lite.pid'),
+    };
+  });
 }
 
 function byId(id) { return registry().find((e) => e.id === String(id || '')) || null; }

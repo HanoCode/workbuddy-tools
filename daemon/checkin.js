@@ -5,7 +5,7 @@
 // 幂等：per-uid 每日一次（本地状态文件），跳过今日已签。
 const fs = require('node:fs');
 const path = require('node:path');
-const { DATA_DIR, log, atomicWrite, readJson, nowStr } = require('./core.js');
+const { DATA_DIR, log, atomicWrite, readJson, nowStr, withUidLock } = require('./core.js');
 const keyring = require('./keyring.js');
 
 const STATE_FILE = path.join(DATA_DIR, 'checkin-state.json');
@@ -36,7 +36,7 @@ function stateSave(uid, entry) {
   atomicWrite(STATE_FILE, JSON.stringify(s, null, 2), 0o600);
 }
 
-async function checkinUid(uid) {
+async function checkinUidInner(uid) {
   const done = stateFor(uid);
   if (done && done.ok) return { uid, ok: true, skipped: true, reason: '今日已签到' };
   const token = await keyring.validTokenForUid(uid);
@@ -44,7 +44,7 @@ async function checkinUid(uid) {
   const host = keyring.jwtHost(token) || 'https://www.codebuddy.cn';
 
   let last = null;
-  for (const endpoint of ['/v2/billing/meter/daily-checkin', '/billing/meter/daily-checkin']) {
+  for (const endpoint of require('./adapter.js').endpointsFor('checkin')) {
     try {
       const r = await fetch(host + endpoint, {
         method: 'POST',
@@ -77,6 +77,9 @@ async function checkinUid(uid) {
   log('checkin', `签到失败 uid=${uid.slice(0, 8)}…: ${last}`);
   return { uid, ok: false, reason: last };
 }
+
+// per-uid 互斥：同一账号的签到与手动触发/调度器串行执行
+function checkinUid(uid) { return withUidLock(uid, () => checkinUidInner(uid)); }
 
 async function checkinAll(ids) {
   const out = [];
