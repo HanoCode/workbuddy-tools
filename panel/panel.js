@@ -189,7 +189,7 @@ var CSS = [
 '#wd-root .am{flex:1;min-width:0}',
 '#wd-root .am b{font-size:12.5px;font-weight:600;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
 '#wd-root .am .s{font-size:11px;color:var(--wt2);display:flex;gap:7px;align-items:center;flex-wrap:wrap}',
-'#wd-root .sh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;margin:2px 2px 8px}',
+'#wd-root .inv{position:relative;background:var(--wcard);border:1px solid var(--wline2);border-radius:12px;padding:10px 11px 9px;margin-bottom:10px}','#wd-root .inv-h{display:flex;gap:9px;align-items:flex-start}','#wd-root .inv-ic{width:34px;height:34px;border-radius:10px;background:var(--wo-weak);color:var(--wo-t);display:flex;align-items:center;justify-content:center;flex:none}','#wd-root .inv-ic svg{width:17px;height:17px}','#wd-root .inv-c{flex:1;min-width:0;padding-right:20px}','#wd-root .inv-t{font-size:12.5px;font-weight:600}','#wd-root .inv-x{position:absolute;right:7px;top:7px;width:22px;height:22px;border:none;background:none;border-radius:7px;color:var(--wt3);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0}','#wd-root .inv-x:hover{background:var(--wfill);color:var(--wtext)}','#wd-root .inv-u{margin-top:7px;font-size:10.5px;color:var(--wt3);word-break:break-all;-webkit-user-select:text;user-select:text}','#wd-root .sh{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;margin:2px 2px 8px}',
 '#wd-root .sh .sub{font-weight:400;color:var(--wt3);font-size:11px}',
 '#wd-root .sh .lk{margin-left:auto;font-size:11px;font-weight:500;color:var(--wda-text);cursor:pointer}',
 '#wd-root .hint{font-size:11.5px;color:var(--wt3);line-height:1.5}',
@@ -338,8 +338,13 @@ root.querySelector('#wd-add-foot').addEventListener('click', function(){ oauthFl
 
 // 邀请好友：复制/打开（事件委托，设置页任意重渲染后仍生效）
 root.addEventListener('click', function(e){
-  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open') : null;
+  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open, #wd-inv-close') : null;
   if (!t) return;
+  if (t.id === 'wd-inv-close') {
+    try { localStorage.setItem('wd-invite-dismissed', '1'); } catch (e2) {}
+    if (state.tab === 'accounts' && !state.detailUid) renderAccounts();
+    return;
+  }
   if (t.id === 'wd-inv-copy') return copyText(INVITE_URL);
   api('/api/open-url', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ url: INVITE_URL }) })
     .then(function(r){ toast(r.ok ? '已在系统浏览器打开邀请页' : (r.error || '打开失败'), r.ok); })
@@ -481,6 +486,26 @@ function quotaBar(a){
   return '<div class="ac-q"><i class="' + tone + '" style="width:' + pct + '%"></i></div>';
 }
 
+function inviteCardHtml() {
+  try { if (localStorage.getItem('wd-invite-dismissed') === '1') return ''; } catch (e) {}
+  return '<div class="sh" style="margin-top:0">邀请好友</div>' +
+    '<div class="inv">' +
+      '<button class="inv-x" id="wd-inv-close" data-tip="关闭" aria-label="关闭邀请卡片">' + ICONS.x + '</button>' +
+      '<div class="inv-h">' +
+        '<span class="inv-ic">' + ICONS.gift + '</span>' +
+        '<div class="inv-c">' +
+          '<div class="inv-t">邀请好友，双方都得积分</div>' +
+          '<div class="hint" style="margin-top:2px">好友通过邀请链接下载并登录 WorkBuddy，可得最高 <b style="color:var(--wo-t)">2000 积分</b> 新人奖励；你的邀请进度与规则以官方邀请页为准。</div>' +
+        '</div>' +
+      '</div>' +
+      '<div style="display:flex;gap:6px;margin-top:8px">' +
+        '<button class="btn pri sm" id="wd-inv-copy">复制邀请链接</button>' +
+        '<button class="btn sm" id="wd-inv-open">打开邀请页</button>' +
+      '</div>' +
+      '<div class="inv-u num">' + INVITE_URL + '</div>' +
+    '</div>';
+}
+
 function renderAccounts() {
   if (!state.loaded) { bodyEl.innerHTML = '<div class="empty">加载中…</div>'; return; }
   var accs = state.accounts;
@@ -494,7 +519,7 @@ function renderAccounts() {
     else if (a.enabled === false) tags += '<span class="tag t-gray">已停用</span>';
     else if (a.health === 'auth_failed') tags += '<span class="tag t-err">令牌失效</span>';
     if (a.isCurrent) tags += '<span class="tag t-cur">当前</span>';
-    if (a.checkedIn && !dis && a.health !== 'auth_failed') tags += '<span class="tag t-ok">今日签到</span>';
+    if (a.checkedIn && !dis && a.health !== 'auth_failed') tags += '<span class="tag t-ok">已签到</span>';
     var ops = '<button class="star' + (a.sticky ? ' on' : '') + '" data-star="' + esc(a.id) + '" data-tip="sticky（调度优先）">' + ICONS.star + '</button>' +
       '<button class="iconbtn" data-inspect="' + esc(a.id) + '" data-tip="健康巡检">' + ICONS.pulse + '</button>';
     // 令牌失效的账号：主操作是「重新登录」而非「切换」——切换过去让客户端进登录页，手动登录后自动备份入池
@@ -518,7 +543,7 @@ function renderAccounts() {
     } else if (a.creditUnlimited || cr != null) {
       var r3 = '';
       if (!a.creditUnlimited && a.earliestExpiry) r3 = '<span class="k">最近到期</span><span class="v num">' + esc(fmtDay(a.earliestExpiry)) + '</span>';
-      else if (a.checkedIn && a.checkinReward != null) r3 = '<span class="k">今日签到</span><span class="v num okc">+' + esc(String(a.checkinReward)) + '</span>';
+      else if (a.checkedIn && a.checkinReward != null) r3 = '<span class="k">签到奖励</span><span class="v num okc">+' + esc(String(a.checkinReward)) + '</span>';
       line3 = '<div class="ac-l"><span class="k">剩余</span><span class="v strong num">' + fmtCredits(a.creditUnlimited ? '∞' : cr) + '</span><span class="r">' + r3 + '</span></div>';
     } else if (dis) {
       line3 = '<div class="ac-hint" style="color:var(--wt3)">' + (a.missing ? '备份文件缺失 · 不参与调度' : '已停用 · 不参与调度') + '</div>';
@@ -539,7 +564,8 @@ function renderAccounts() {
         esc(sg.toNickname) + '</b>（<span class="num">' + esc(String(sg.toCredits)) + '</span> 分）</span>' +
         '<button class="btn pri sm" data-switch="' + esc(sg.toUid) + '">切换</button></div>';
     }
-    var html = '<div class="sec-h"><span class="sec-t">账号数 <b class="num">' + accs.length + '</b></span><i class="sep"></i>' +
+    var html = inviteCardHtml() +
+    '<div class="sec-h"><span class="sec-t">账号数 <b class="num">' + accs.length + '</b></span><i class="sep"></i>' +
     '<span class="sec-t">总积分 <b class="num">' + fmtCredits(totalCredits) + '</b></span>' +
     '<span class="sec-a"><button class="btn ghost" id="wd-export">' + ICONS.upload + '导出</button>' +
     '<button class="btn ghost" id="wd-import">' + ICONS.download + '导入</button></span></div>' +
@@ -607,7 +633,7 @@ function renderDetail(uid) {
   var ovCells = '';
   ovCells += '<div class="mc" style="flex:1.2"><div class="k">剩余积分</div><div class="v">' +
     (a.creditUnlimited ? '∞' : fmtCredits(cr)) + '</div>' +
-    (a.checkinReward != null ? '<div class="hint" style="margin:1px 0 0">今日签到 +' + esc(String(a.checkinReward)) + '</div>' : '') + '</div>';
+    (a.checkinReward != null ? '<div class="hint" style="margin:1px 0 0">签到奖励 +' + esc(String(a.checkinReward)) + '</div>' : '') + '</div>';
   ovCells += '<div class="mc"><div class="k">今日签到</div><div class="v">' +
     (a.checkedIn ? '<span class="tag t-ok">已签' + (a.checkinReward != null ? ' +' + esc(String(a.checkinReward)) : '') + '</span>' : '<span class="tag t-gray">未签</span>') + '</div></div>';
   ovCells += '<div class="mc"><div class="k">会话数</div><div class="v">' +
