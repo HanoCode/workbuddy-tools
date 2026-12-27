@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # pack.sh —— 打包发布产物
 # 用法: sbin/pack.sh [版本号]   （缺省读 package.json 的 version）
-# 产物: dist/WorkDaddy-Lite-<v>-darwin.zip + SHA-256
+# 产物: dist/WorkBuddy-Tools-<v>-darwin.zip + SHA-256
 set -euo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="${1:-$(node -p "require('$DIR/package.json').version")}"
 OUT="$DIR/dist"
-NAME="WorkDaddy-Lite-$VERSION-darwin"
+NAME="WorkBuddy-Tools-$VERSION-darwin"
 STAGE="$OUT/$NAME"
 
 echo "→ 打包 $NAME"

@@ -4,12 +4,12 @@
 // 其余模块通过 adapter.endpointsFor() / adapter.officialJson() 访问官方 HTTP，不再各自硬编码。
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
+const pp = require('./platform-paths.js');
 
-const WB_ROOT = process.env.WD_WB_ROOT || path.join(os.homedir(), '.workbuddy');
-const DB_FILE = path.join(WB_ROOT, 'workbuddy.db');
-const PROJECTS_DIR = path.join(WB_ROOT, 'projects');
-const MODELS_FILE = process.env.WD_MODELS_FILE || path.join(WB_ROOT, 'models.json');
+const WB_ROOT = pp.wbRoot();
+const DB_FILE = pp.dbFile();
+const PROJECTS_DIR = pp.projectsDir();
+const MODELS_FILE = pp.modelsFile();
 
 // 私有绑定与信封常数（keyring.js 使用）
 const BINDING = {
@@ -25,6 +25,11 @@ const BINDING = {
 // ---- 官方 HTTP 端点（数组 = 双前缀兜底，按顺序尝试，404/405 或网络错误自动试下一个） ----
 const ENDPOINTS = {
   checkin: ['/v2/billing/meter/daily-checkin', '/billing/meter/daily-checkin'],
+  checkinStatus: ['/v2/billing/meter/checkin-activity-status', '/billing/meter/checkin-activity-status'],
+  activityReport: ['/v2/report', '/report'],
+  activityTasks: ['/portal/activity/tasks', '/v2/portal/activity/tasks'],
+  activityTaskClaim: ['/portal/activity/tasks/${code}/claim?activity_code=${activity}', '/v2/portal/activity/tasks/${code}/claim?activity_code=${activity}'],
+  compensation: ['/portal/activity/compensation', '/v2/portal/activity/compensation'],
   credits: ['/v2/billing/meter/get-user-resource-summary', '/v2/billing/meter/get-user-resource', '/billing/meter/get-user-resource'],
   tokenRefresh: ['/v2/plugin/auth/token/refresh', '/plugin/auth/token/refresh'],
   oauthState: ['/v2/plugin/auth/state', '/plugin/auth/state'],

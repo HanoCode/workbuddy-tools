@@ -1,4 +1,4 @@
-/* WorkDaddy Lite · 注入面板（纯 UI）
+/* WorkBuddy Tools · 注入面板（纯 UI）
  * 由 daemon 通过 CDP Runtime.evaluate 注入 WorkBuddy 渲染进程。
  * 只做展示与操作入口：全部数据经 X-WorkDaddy-Token 调本地 daemon API；
  * 不读取页面内容、不操作输入、不点官方按钮。
@@ -218,6 +218,11 @@ var CSS = [
 '#wd-root .runway .r{display:flex;align-items:center;gap:9px;background:var(--wsoft);border-radius:9px;padding:8px 10px}',
 '#wd-root .runway .t{font-size:10.5px;font-weight:600;color:var(--wda-text);background:var(--wda-weak);border-radius:6px;padding:1px 7px;flex:none}',
 '#wd-root .toast{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:2147483700;background:var(--wfabric);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);border:1px solid var(--wline);border-radius:11px;box-shadow:var(--wshadow);padding:8px 14px;font-size:12px;font-weight:500;display:flex;gap:8px;align-items:center;animation:wdpop .16s ease-out;max-width:calc(100vw - 40px)}',
+// 切换任务最小化胶囊：挂在 root 下（面板收起后仍在），左下角不与 FAB/面板/Toast 冲突
+'#wd-root .wd-swmini{position:fixed;left:18px;bottom:18px;z-index:2147483600;display:flex;align-items:center;gap:8px;background:var(--wfabric);backdrop-filter:blur(24px) saturate(180%);-webkit-backdrop-filter:blur(24px) saturate(180%);border:1px solid var(--wline);border-radius:999px;box-shadow:var(--wshadow);padding:7px 13px;font-size:12px;font-weight:500;cursor:pointer;animation:wdpop .16s ease-out;max-width:calc(100vw - 80px);white-space:nowrap}',
+'#wd-root .wd-swmini:hover{border-color:var(--wda)}',
+'#wd-root .wd-swmini .spin{width:12px;height:12px;flex:none}',
+'#wd-root .wd-swmini .t{overflow:hidden;text-overflow:ellipsis}',
 '#wd-root .okc{color:var(--wg-t)}#wd-root .errc{color:var(--wr-t)}',
 // 自绘悬停提示（data-tip）：原生 title 在客户端里延迟大且部分场景不显示；fixed 定位挂 root 下不被面板 overflow 裁剪
 '#wd-root .wdtip{position:fixed;z-index:2147483900;display:none;pointer-events:none;background:rgba(24,24,26,.94);color:#fff;font-size:11px;font-weight:500;line-height:1.35;padding:6px 9px;border-radius:7px;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.28);opacity:0;transition:opacity .12s ease}',
@@ -269,7 +274,7 @@ var TABS = [
 
 var state = { open:false, tab:'accounts', accounts:[], current:null, loaded:false, conn:false,
   keep:null, auto:null, growth:null, models:null, usage:null, system:null, usageDays:7,
-  freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false,
+  freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false, viewKey:null,
   instance:null, family:null, settings:null, instMenuOpen:false };
 
 /* ---------------- API ---------------- */
@@ -312,9 +317,9 @@ function detectTheme() {
 
 /* ---------------- 骨架 ---------------- */
 root.innerHTML = '<style>' + CSS + '</style>' +
-  '<button class="fab" id="wd-fab" data-tip="WorkDaddy Lite" aria-label="WorkDaddy Lite，点击打开面板"><span class="fa-a"></span><span class="fa-d"></span><span class="fa-face"><i class="eye"></i><i class="eye"></i></span></button>' +
+  '<button class="fab" id="wd-fab" data-tip="WorkBuddy Tools" aria-label="WorkBuddy Tools，点击打开面板"><span class="fa-a"></span><span class="fa-d"></span><span class="fa-face"><i class="eye"></i><i class="eye"></i></span></button>' +
   '<div class="panel hide" id="wd-panel">' +
-    '<div class="ph"><span class="bmark"><i></i><i></i></span><span class="bname">WorkDaddy Lite</span>' +
+    '<div class="ph"><span class="bmark"><i></i><i></i></span><span class="bname">WorkBuddy Tools</span>' +
       '<button class="ichip" id="wd-inst" data-tip="客户端管理 · 切换实例管理">…' + ICONS.chev + '</button>' +
       '<span class="hbtn"><span class="pstat" id="wd-stat"><i></i><span id="wd-stat-t">连接中…</span></span>' +
       '<button class="ibtn" id="wd-open-console" data-tip="打开完整控制台">' + ICONS.ext + '</button>' +
@@ -468,9 +473,13 @@ function loadFreeQuota(force) {
 /* ---------------- Tab 渲染 ---------------- */
 function renderTab() {
   tipHide();
+  // 仅在视图切换（换 tab / 进详情 / 返回列表）时回到顶部；同视图定时重绘保留滚动位置
+  var vk = state.tab + (state.tab === 'accounts' && state.detailUid ? ':' + state.detailUid : '');
+  if (vk !== state.viewKey) { bodyEl.scrollTop = 0; state.viewKey = vk; }
   if ((state.tab === 'models' || (state.tab === 'accounts' && !state.detailUid)) && !state.freeQuota && !state.freeQuotaFlight && !state.freeQuotaTried) {
     state.freeQuotaTried = true;
-    loadFreeQuota().then(renderTab);
+    var fqTab = state.tab;
+    loadFreeQuota().then(function(){ if (state.tab === fqTab) renderTab(); });
   }
   if (state.tab === 'accounts') return state.detailUid ? renderDetail(state.detailUid) : renderAccounts();
   if (state.tab === 'settings') return renderSettings();
@@ -498,6 +507,28 @@ function fmtTime(ts){
   if (isNaN(d.getTime())) return '—';
   var p = function(n){ return String(n).padStart(2, '0'); };
   return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+// 限免额度重置倒计时（取最早一次即将到来的重置）
+function fmtResetIn(ts, now){
+  var mins = Math.round((ts - (now || Date.now())) / 60000);
+  if (mins <= 0) return '';
+  var h = Math.floor(mins / 60), m = mins % 60;
+  return (h ? h + '小时' : '') + (m ? m + '分' : (h ? '' : '<1分'));
+}
+function earliestReset(models, now){
+  var t = now || Date.now(), best = null;
+  (models || []).forEach(function(m){
+    if (!m || !m.resetAt || m.resetAt <= t) return;
+    if (!best || m.resetAt < best.resetAt || (m.resetAt === best.resetAt && m.remaining < best.remaining)) best = m;
+  });
+  return best;
+}
+function resetTag(models, now){
+  var rm = earliestReset(models, now);
+  if (!rm) return '';
+  var rin = fmtResetIn(rm.resetAt, now);
+  if (!rin) return '';
+  return '<span class="tag t-gray" data-tip="' + esc(rm.name + ' 将于 ' + fmtTime(rm.resetAt) + ' 重置（' + rin + '后）') + '">重置 ' + esc(rin) + '</span>';
 }
 
 // 积分图标：SF Symbols「sparkles」双星形（主星 + 伴星），暖金随主题；
@@ -562,9 +593,13 @@ function renderAccounts() {
     // 限时免费模型剩余额度（取该账号所有限免模型的最低剩余%，便于横向挑号）
     var fq = state.freeQuota && (state.freeQuota.accounts || []).filter(function(x){ return x.uid === a.id; })[0];
     if (fq && !fq.authFailed && fq.ok && fq.models && fq.models.length) {
+      var now = Date.now();
       var low = Math.min.apply(null, fq.models.map(function(m){ return m.remaining; }));
-      var ftip = fq.models.map(function(m){ return m.name + ' 剩余 ' + m.remaining + '%'; }).join(' · ');
+      var ftip = fq.models.map(function(m){
+        return m.name + ' 剩余 ' + m.remaining + '%' + (m.resetAt ? ' · ' + fmtTime(m.resetAt).slice(5) + '重置' : '');
+      }).join(' · ');
       tags += '<span class="tag ' + (low <= 10 ? 't-err' : low <= 25 ? 't-warn' : 't-blue') + '" data-tip="' + esc(ftip) + '">限免 ' + esc(String(low)) + '%</span>';
+      tags += resetTag(fq.models, now);
     }
     var ops = '<button class="star' + (a.sticky ? ' on' : '') + '" data-star="' + esc(a.id) + '" data-tip="sticky（调度优先）">' + ICONS.star + '</button>' +
       '<button class="iconbtn" data-inspect="' + esc(a.id) + '" data-tip="健康巡检">' + ICONS.pulse + '</button>';
@@ -657,9 +692,10 @@ function renderAccounts() {
 function backToList(){ state.detailUid = null; renderTab(); }
 
 function renderDetail(uid) {
+  if (state.tab !== 'accounts' || state.detailUid !== uid) return;
   var q = function(sel){ return bodyEl.querySelector(sel); };
   var a = state.accounts.filter(function(x){ return x.id === uid; })[0];
-  if (!a) { state.detailUid = null; return renderAccounts(); }
+  if (!a) { state.detailUid = null; return renderTab(); }
   var g = null;
   if (state.growth && state.growth.accounts) g = state.growth.accounts.filter(function(x){ return x.uid === uid; })[0] || null;
   var kc = null;
@@ -982,7 +1018,7 @@ function switchInstance(id, menu){
     state.instance = (id === self) ? null : id;
     // 各 Tab 缓存属于实例，全部失效
     state.accounts = []; state.current = null; state.loaded = false;
-    state.keep = null; state.auto = null; state.growth = null; state.models = null; state.settings = null; state.detailUid = null;
+    state.keep = null; state.auto = null; state.growth = null; state.models = null; state.settings = null; state.detailUid = null; state.viewKey = null;
     if (menu) menu.remove();
     state.instMenuOpen = false;
     var chip2 = root.querySelector('#wd-inst');
@@ -1005,6 +1041,7 @@ function loadUsage(){
 }
 function fmtN(n){ return Number(n || 0).toLocaleString('en-US'); }
 function renderUsage(){
+  if (state.tab !== 'usage') return;
   if (!state.usage) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">统计 Token 与积分用量…</div></div>';
     loadUsage().then(renderUsage); return;
@@ -1084,6 +1121,7 @@ function sysRow(label, detail, badge, act){
     '</span><span class="ctl">' + (badge ? '<span class="tag ' + (badge.cls || '') + '">' + esc(badge.text) + '</span>' : '') + btn + '</span></div>';
 }
 function renderSystem(){
+  if (state.tab !== 'system') return;
   if (!state.system) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">读取系统状态…</div></div>';
     loadSystem().then(renderSystem); return;
@@ -1151,6 +1189,14 @@ function renderSystem(){
         { text: '维护', cls: 't-ok' }, '目录修复') +
       sysRow('置顶同步', (pins.note || '').slice(0, 60), null, '置顶同步') +
     '</div>' +
+    '<div class="sh" style="margin:13px 2px 8px">自检 · 待办 · 分组与备份</div>' +
+    '<div class="group set">' +
+      sysRow('doctor 自检', '离线检查目录/凭据/会话库/路径/锁，脱敏输出', { text: '运行', cls: 't-ok' }, '自检') +
+      sysRow('待办概览', '需重登 / 未签 / 临期 / 限流 / 切换状态', { text: '查看', cls: 't-ok' }, '待办概览') +
+      sysRow('账号分组', '按组筛选调度与展示', { text: '管理', cls: 't-ok' }, '分组管理') +
+      sysRow('回收站', '账号删除与配置备份可恢复', { text: '查看', cls: 't-ok' }, '回收站') +
+      sysRow('配置包', '仅设置与偏好（不含凭据/密钥）', { text: '导出/导入', cls: 't-ok' }, '配置包') +
+    '</div>' +
     '<div class="hint" style="margin-top:11px">维护类操作会先执行预览或二次确认；更多明细见控制台（「打开状态页」）。</div>';
   var rf = bodyEl.querySelector('#wd-sys-refresh');
   if (rf) rf.addEventListener('click', function(){ state.system = null; renderSystem(); });
@@ -1214,6 +1260,150 @@ function sysAction(act, btn){
     return run(post('/api/session/cwd-repair', { dryRun:false, confirm:true }), '工作目录修复完成');
   }
   if (act === '置顶同步') return run(post('/api/pins/sync', {}), '置顶同步完成');
+  if (act === '自检') return doctorFlow(false);
+  if (act === '待办概览') return todoFlow();
+  if (act === '分组管理') return groupsFlow();
+  if (act === '回收站') return trashFlow();
+  if (act === '配置包') return configPackFlow();
+}
+
+/* ---------------- doctor / 待办 / 分组 / 回收站 / 配置包 ---------------- */
+function doctorFlow(network){
+  var m = openModal('doctor 自检', '<div class="hint">正在检查…</div>', '<button class="btn" data-x>关闭</button>');
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  api('/api/doctor', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ network: !!network }) })
+    .then(function(r){
+      var sum = r.summary || {};
+      var rows = (r.items || []).map(function(i){
+        return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(i.label) + '</b><span class="d">' + esc(i.detail || '') + (i.hint ? ' · ' + esc(i.hint) : '') + '</span></span>' +
+          '<span class="ctl"><span class="tag ' + (i.level === 'ok' ? 't-ok' : i.level === 'error' ? 't-err' : 't-warn') + '">' + esc(i.level) + '</span></span></div>';
+      }).join('');
+      var box = m.querySelector('.bb');
+      if (box) box.innerHTML = '<div class="hint" style="margin-bottom:8px">正常 ' + (sum.ok || 0) + ' · 警告 ' + (sum.warn || 0) + ' · 错误 ' + (sum.error || 0) + '</div><div class="group set">' + rows + '</div>';
+      var bar = m.querySelector('[data-x]').parentNode;
+      var b = document.createElement('button'); b.className = 'btn ghost'; b.textContent = '联网自检';
+      b.addEventListener('click', function(){ closeModal(); doctorFlow(true); });
+      var ex = document.createElement('button'); ex.className = 'btn ghost'; ex.textContent = '导出诊断包';
+      ex.addEventListener('click', function(){
+        api('/api/doctor/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ network: !!network }) })
+          .then(function(rr){ toast(rr.ok ? ('已导出：' + String(rr.path || '').split('/').pop()) : '导出失败', rr.ok !== false); })
+          .catch(function(e){ toast('导出失败：' + e.message, false); });
+      });
+      if (bar) { bar.insertBefore(ex, bar.firstChild); bar.insertBefore(b, bar.firstChild); }
+    }).catch(function(e){ toast('自检失败：' + e.message, false); });
+}
+function todoFlow(){
+  var m = openModal('待办概览', '<div class="hint">读取中…</div>', '<button class="btn" data-x>关闭</button>');
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  api('/api/todo').then(function(r){
+    var box = m.querySelector('[data-x]').parentNode.previousElementSibling;
+    var sum = r.summary || {};
+    var rows = (r.items || []).map(function(i){
+      return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(i.title) + '</b><span class="d">' + esc(i.detail || '') + ' · ' + esc(i.action || '') + '</span></span>' +
+        '<span class="ctl"><span class="tag ' + (i.severity === 'high' ? 't-err' : i.severity === 'medium' ? 't-warn' : 't-gray') + '">' + esc(i.severity) + '</span></span></div>';
+    }).join('');
+    if (box) box.innerHTML = '<div class="hint" style="margin-bottom:8px">共 ' + (sum.total || 0) + ' 项 · 紧急 ' + (sum.high || 0) + '</div>' +
+      (rows ? '<div class="group set">' + rows + '</div>' : '<div class="hint">暂无待处理事项</div>');
+  }).catch(function(e){ toast('读取待办失败：' + e.message, false); });
+}
+function groupsFlow(){
+  var m = openModal('账号分组', '<div class="hint">读取中…</div>',
+    '<button class="btn" data-x>关闭</button><button class="btn pri" id="wd-grp-add">新建分组</button>');
+  var box = m.querySelector('[data-x]').parentNode.previousElementSibling;
+  function load(){
+    Promise.all([api('/api/groups'), api('/api/accounts')]).then(function(rs){
+      var gs = rs[0].groups || [], accs = rs[1].accounts || [];
+      var rows = gs.map(function(g){
+        return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(g.name) + '</b><span class="d">' + g.count + ' 个账号' + (rs[0].activeGroup === g.id ? ' · 调度筛选中' : '') + '</span></span>' +
+          '<span class="ctl"><button class="btn ghost sm" data-gact="' + esc(g.id) + '" data-what="active">' + (rs[0].activeGroup === g.id ? '取消筛选' : '仅调度此组') + '</button>' +
+          '<button class="btn ghost sm" data-gact="' + esc(g.id) + '" data-what="del">删除</button></span></div>';
+      }).join('');
+      var sel = '<div class="setrow"><span class="k"><b style="font-size:12px">分配账号到分组</b></span><span class="ctl"><select id="wd-grp-uid">' +
+        accs.map(function(a){ return '<option value="' + esc(a.id) + '">' + esc(a.nickname) + '</option>'; }).join('') +
+        '</select> <select id="wd-grp-gid"><option value="">未分组</option>' +
+        gs.map(function(g){ return '<option value="' + esc(g.id) + '">' + esc(g.name) + '</option>'; }).join('') + '</select>' +
+        '<button class="btn ghost sm" id="wd-grp-set">保存</button></span></div>';
+      if (box) box.innerHTML = (rows || '<div class="hint">暂无分组</div>') + '<div class="group set">' + sel + '</div>';
+      if (box) box.querySelectorAll('[data-gact]').forEach(function(b){
+        b.addEventListener('click', function(){
+          var url = b.dataset.what === 'del' ? '/api/groups/remove' : '/api/groups/active';
+          var body = b.dataset.what === 'del' ? { id: b.dataset.gact } : { id: rs[0].activeGroup === b.dataset.gact ? '' : b.dataset.gact };
+          api(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body) })
+            .then(function(){ load(); }).catch(function(e){ toast(e.message, false); });
+        });
+      });
+      var sv = box && box.querySelector('#wd-grp-set');
+      if (sv) sv.addEventListener('click', function(){
+        api('/api/groups/account', { method:'POST', headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({ id: box.querySelector('#wd-grp-uid').value, group: box.querySelector('#wd-grp-gid').value }) })
+          .then(function(){ toast('已分配', true); load(); }).catch(function(e){ toast(e.message, false); });
+      });
+    }).catch(function(e){ toast(e.message, false); });
+  }
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  m.querySelector('#wd-grp-add').addEventListener('click', function(){
+    var name = prompt('新分组名称');
+    if (!name) return;
+    api('/api/groups/create', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ name: name }) })
+      .then(function(){ load(); }).catch(function(e){ toast(e.message, false); });
+  });
+  load();
+}
+function trashFlow(){
+  var m = openModal('回收站', '<div class="hint">读取中…</div>', '<button class="btn" data-x>关闭</button><button class="btn ghost" id="wd-tr-empty">清理 30 天前</button>');
+  var box = m.querySelector('[data-x]').parentNode.previousElementSibling;
+  function load(){
+    api('/api/trash').then(function(r){
+      var rows = (r.items || []).map(function(i){
+        return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(i.label || i.kind) + '</b><span class="d">' + esc(i.kind) + ' · ' + fmtTime(i.createdAt) + ' · ' + i.fileCount + ' 文件</span></span>' +
+          '<span class="ctl"><button class="btn ghost sm" data-tr="restore:' + esc(i.id) + '">恢复</button>' +
+          '<button class="btn ghost sm" data-tr="purge:' + esc(i.id) + '">彻底删除</button></span></div>';
+      }).join('');
+      if (box) box.innerHTML = rows ? '<div class="group set">' + rows + '</div>' : '<div class="hint">回收站为空</div>';
+      if (box) box.querySelectorAll('[data-tr]').forEach(function(b){
+        b.addEventListener('click', function(){
+          var p = b.dataset.tr.split(':');
+          api('/api/trash/' + p[0], { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id: p[1] }) })
+            .then(function(rr){ toast(rr.ok !== false ? '已完成' : (rr.error || '失败'), rr.ok !== false); load(); })
+            .catch(function(e){ toast(e.message, false); });
+        });
+      });
+    }).catch(function(e){ toast(e.message, false); });
+  }
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  m.querySelector('#wd-tr-empty').addEventListener('click', function(){
+    if (!confirm('永久清理 30 天前的回收站条目？')) return;
+    api('/api/trash/empty', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }).then(load).catch(function(e){ toast(e.message, false); });
+  });
+  load();
+}
+function configPackFlow(){
+  var m = openModal('配置包（不含凭据）', '<div class="hint">读取中…</div>', '<button class="btn" data-x>关闭</button><button class="btn pri" id="wd-cp-exp">导出配置</button><button class="btn ghost" id="wd-cp-imp">导入配置包</button>');
+  var box = m.querySelector('[data-x]').parentNode.previousElementSibling;
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  m.querySelector('#wd-cp-exp').addEventListener('click', function(){
+    api('/api/config-pack/export').then(function(r){
+      var s = JSON.stringify(r.pack, null, 2);
+      var a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([s], { type: 'application/json' }));
+      a.download = 'workbuddy-tools-config.json'; a.click();
+      toast('已导出配置包（不含凭据与密钥）', true);
+    }).catch(function(e){ toast(e.message, false); });
+  });
+  m.querySelector('#wd-cp-imp').addEventListener('click', function(){
+    var s = prompt('粘贴配置包 JSON（将先显示变更预览）');
+    if (!s) return;
+    var p; try { p = JSON.parse(s); } catch (_) { toast('JSON 解析失败', false); return; }
+    api('/api/config-pack/import', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pack: p }) })
+      .then(function(r){
+        if (r.ok === false) { toast(r.error || '格式无效', false); return; }
+        var c = r.changes || {};
+        if (!confirm('将应用：设置 ' + (c.settingsCount || 0) + ' 项 · 分组 ' + (c.groups || 0) + ' · 账号偏好 ' + (c.accountMetaCount || 0) + ' · 供应商 ' + (c.newProviders || 0) + '。\n当前配置会先备份到回收站，确认继续？')) return;
+        return api('/api/config-pack/import', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pack: p, confirm: true }) })
+          .then(function(rr){ toast(rr.ok !== false ? '配置包已导入' : (rr.error || '导入失败'), rr.ok !== false); });
+      }).catch(function(e){ toast(e.message, false); });
+  });
+  if (box) box.innerHTML = '<div class="hint">配置包仅包含调度设置、分组、账号备注/sticky 与供应商定义（不含 API 密钥）；导入前自动备份当前配置到回收站。</div>';
 }
 
 /* ---------------- 会话分支：按消息锚点切出新会话 ---------------- */
@@ -1252,6 +1442,7 @@ function sessionForkFlow(){
 }
 
 function renderSettings() {
+  if (state.tab !== 'settings') return;
   if (!state.settings) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">读取配置…</div></div>';
     Promise.all([
@@ -1281,7 +1472,7 @@ function renderSettings() {
         '<div class="setrow"><span class="k">自动切号 <span class="d">当前账号失效/积分耗尽时自动切到最优健康账号（会话保留+完整切换链；sticky 账号不会被替换）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-asw">' + (cfg.autoSwitch ? '已开启（默认关）' : '已关闭（默认关）') + '</button></span></div>' +
     '<div class="setrow"><span class="k">切号冷却 <span class="d">两次自动切号的最小间隔</span></span><span class="ctl"><select id="wd-s-aswcd">' +
       [60, 300, 900, 1800].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.autoSwitchCooldownSec) === v ? ' selected' : '') + '>' + (v >= 60 ? (v / 60) + ' 分钟' : v + ' 秒') + '</option>'; }).join('') + '</select></span></div>' +
-        '<div class="setrow"><span class="k">会话保留条数 <span class="s2 d">切换时复制到目标账号的会话上限</span></span><span class="ctl"><select id="wd-s-keep">' +
+        '<div class="setrow"><span class="k">手动同步上限 <span class="s2 d">「会话」页手动同步条数；切换时全量复制源账号会话</span></span><span class="ctl"><select id="wd-s-keep">' +
       [10,30,50,100].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.keepLimit) === v ? ' selected' : '') + '>' + v + ' 条</option>'; }).join('') + '</select></span></div>' +
     '</div>';
   // -- 客户端 --
@@ -1303,7 +1494,7 @@ function renderSettings() {
     '<div class="hint" style="margin:6px 2px 2px">也可点面板头部的实例胶囊随时切换管理。</div>';
   // -- 关于 --
   var about = '<div class="group"><div style="padding:10px 12px;font-size:12px;color:var(--wt2);display:flex;flex-direction:column;gap:5px">' +
-    '<div style="display:flex;justify-content:space-between"><span>程序</span><b>WorkDaddy Lite</b></div>' +
+    '<div style="display:flex;justify-content:space-between"><span>程序</span><b>WorkBuddy Tools</b></div>' +
     '<div style="display:flex;justify-content:space-between"><span>版本</span><b class="num">' + VERSION + '</b></div>' +
     '<div style="display:flex;justify-content:space-between"><span>许可</span><b>AGPL-3.0 · 与官方无隶属</b></div>' +
     '<div class="hint">账号与配置全部在本机；不提供批量注册，多账号请使用自己合法持有的账号。</div></div></div>';
@@ -1440,6 +1631,7 @@ function loadKeep() {
   return api('/api/keep').then(function(d){ state.keep = d; }).catch(function(){ state.keep = null; });
 }
 function renderKeep() {
+  if (state.tab !== 'keep') return;
   if (!state.keep) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">加载会话数据…</div></div>';
     loadKeep().then(renderKeep); return;
@@ -1462,12 +1654,12 @@ function renderKeep() {
   }).join('');
   bodyEl.innerHTML =
     '<div class="sec-h"><span class="sec-t">血缘映射 <b class="num">' + esc(String(d.lineage || 0)) + '</b></span><i class="sep"></i>' +
-    '<span class="sec-t">单次保留 <b class="num">' + esc(String(d.keepLimit || 50)) + '</b> 条</span>' +
+    '<span class="sec-t">手动同步上限 <b class="num">' + esc(String(d.keepLimit || 50)) + '</b> 条</span>' +
     '<span class="sec-a"><button class="btn ghost" id="wd-keep-fork">分支会话</button>' +
     '<button class="btn ghost" id="wd-keep-clean">清理测试副本</button></span></div>' +
     '<div class="sh" style="margin:0 2px 8px">各账号会话 <span class="sub">官方 SQLite 直读</span></div>' +
     '<div class="group">' + (rows || '<div class="empty" style="padding:14px">无会话数据</div>') + '</div>' +
-    (hist.length ? '<div class="sh" style="margin:13px 2px 8px">最近保留记录</div>' + hrows : '<div class="hint" style="margin-top:12px">切换账号时将自动复制源账号最近 ' + esc(String(d.keepLimit || 50)) + ' 条会话到目标账号（聊天记录跟随切换）。</div>');
+    (hist.length ? '<div class="sh" style="margin:13px 2px 8px">最近保留记录</div>' + hrows : '<div class="hint" style="margin-top:12px">切换账号时将全量复制源账号会话到目标账号（已复制过的按血缘跳过）；手动同步单次上限 ' + esc(String(d.keepLimit || 50)) + ' 条。</div>');
   var kf = bodyEl.querySelector('#wd-keep-fork');
   if (kf) kf.addEventListener('click', function(){ sessionForkFlow(); });
   var kc = bodyEl.querySelector('#wd-keep-clean');
@@ -1499,6 +1691,7 @@ function loadAuto() {
   return api('/api/scheduler').then(function(d){ state.auto = d; }).catch(function(){ state.auto = null; });
 }
 function renderAuto() {
+  if (state.tab !== 'auto') return;
   if (!state.auto) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">加载调度器状态…</div></div>';
     loadAuto().then(renderAuto); return;
@@ -1556,6 +1749,7 @@ function loadGrowth(refresh) {
     .catch(function(){ if (refresh) toast('成长数据刷新失败', false); });
 }
 function renderGrowth() {
+  if (state.tab !== 'growth') return;
   if (!state.growth) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">查询官方成长接口…</div></div>';
     loadGrowth().then(renderGrowth); return;
@@ -1684,7 +1878,7 @@ function freeQuotaHtml() {
     return '<div style="padding:5px 0;border-bottom:1px solid var(--wline2)">' +
       '<div class="kv"><span style="display:flex;align-items:center;gap:5px"><b>' + esc(a.nickname) + '</b>' +
       (a.isCurrent ? '<span class="tag t-cur">当前</span>' : '') +
-      '<span class="tag ' + tone + '" style="margin-left:auto">最低 ' + esc(String(low)) + '%</span></span></div>' +
+      '<span class="tag ' + tone + '" style="margin-left:auto">最低 ' + esc(String(low)) + '%</span>' + resetTag(ms) + '</span></div>' +
       '<div class="hint" style="font-size:10.5px;padding-left:1px">' + detail + '</div></div>';
   }).join('');
   return head + (banner ? '<div class="group" style="margin:0 0 8px;padding:7px 10px">' + banner + '</div>' : '') +
@@ -1692,6 +1886,7 @@ function freeQuotaHtml() {
     '<div class="hint" style="font-size:10.5px;padding-top:6px">只读查询官方额度百分比，不消耗额度、不切换模型；服务端仅提供百分比与重置时间。</div></div>';
 }
 function renderModels() {
+  if (state.tab !== 'models') return;
   if (!state.models) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">读取模型列表…</div></div>';
     loadModels().then(renderModels); return;
@@ -1939,7 +2134,109 @@ function oauthFlow() {
   });
 }
 
-/* ---------------- 切换流程（写凭据 + 刷新，真实调用） ---------------- */
+/* ---------------- 切换流程（异步任务 + 轮询，导航/重启不中断请求） ---------------- */
+var SW_TASK_KEY = 'wd-switch-task';
+function swTaskSet(taskId){ try { localStorage.setItem(SW_TASK_KEY, JSON.stringify({ taskId:taskId, at:Date.now() })); } catch(_){} }
+function swTaskClear(){ try { localStorage.removeItem(SW_TASK_KEY); } catch(_){} }
+function swTaskGet(){ try { return JSON.parse(localStorage.getItem(SW_TASK_KEY) || 'null'); } catch(_){ return null; } }
+function pollSwitch(taskId, onProgress) {
+  var t0 = Date.now(), fails = 0;
+  return new Promise(function(resolve, reject){
+    (function tick(){
+      api('/api/switch/poll', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({taskId:taskId})})
+        .then(function(p){
+          fails = 0;
+          if (p.status === 'running') {
+            if (onProgress && p.progress) { try { onProgress(p.progress); } catch(_){} }
+            if (Date.now() - t0 > 1200000) return reject(new Error('切换超时（超过 10 分钟）'));
+            return setTimeout(tick, 700);
+          }
+          if (p.status === 'error') return reject(new Error(p.error || '切换失败'));
+          resolve(p.result || p);
+        })
+        .catch(function(e){
+          // 页面导航 / 客户端重启 / daemon 自愈期间 fetch 可能瞬断，继续轮询
+          fails++;
+          if (fails >= 25 || Date.now() - t0 > 1200000) return reject(new Error('无法连接本地服务：' + e.message));
+          setTimeout(tick, 1200);
+        });
+    })();
+  });
+}
+function resumeSwitchTask() {
+  var t = swTaskGet();
+  if (!t || !t.taskId || Date.now() - t.at > 1200000) { swTaskClear(); return; }
+  pollSwitch(t.taskId).then(function(r){
+    swTaskClear();
+    if (!r || !r.ok) return;
+    var keep = r.keep || {};
+    var memT = r.mem && r.mem.migrated ? ' · 记忆已同步' : '';
+    toast('已切换到「' + (r.nickname || r.uid) + '」· 会话保留 复制 ' + (keep.copied||0) + ' · 跳过 ' + (keep.skipped||0) + ' · 失败 ' + (keep.failed||0) + memT + (r.note ? '（' + r.note + '）' : ''), true);
+    refresh();
+  }).catch(function(e){ swTaskClear(); toast('切换结果待确认：' + e.message, false); });
+}
+/* ---------------- 切换弹窗最小化：缩成左下角悬浮胶囊，任务继续后台轮询 ---------------- */
+var swMini = null;
+function swMiniFmt(label, elapsedSec) {
+  var prog = swMini && swMini.prog;
+  var seg = prog && prog.total ? ' · 同步 ' + ((prog.copied||0)+(prog.skipped||0)+(prog.failed||0)) + '/' + prog.total : '';
+  var s = elapsedSec;
+  return label + seg + ' · ' + (s >= 60 ? Math.floor(s / 60) + 'm' + (s % 60 < 10 ? '0' : '') + (s % 60) + 's' : s + 's');
+}
+function swMiniProgress(p) {
+  if (!swMini) return;
+  swMini.prog = p;
+  var tEl = swMini.chip.querySelector('.t');
+  if (tEl) tEl.textContent = swMiniFmt(swMini.label, Math.round((Date.now() - swMini.t0) / 1000));
+}
+function swMiniStart(m, label) {
+  if (swMini || m.style.display === 'none') return;
+  m.style.display = 'none';
+  var t0 = Date.now();
+  var chip = document.createElement('div'); chip.className = 'wd-swmini';
+  chip.innerHTML = '<span class="spin"></span><span class="t">' + esc(label) + ' · 0s</span>';
+  chip.setAttribute('data-tip', '点击恢复进度窗口');
+  var tEl = chip.querySelector('.t');
+  var timer = setInterval(function(){
+    if (!document.body.contains(chip)) { clearInterval(timer); return; }
+    tEl.textContent = swMiniFmt(label, Math.round((Date.now() - t0) / 1000));
+  }, 1000);
+  chip.addEventListener('click', function(){
+    clearInterval(timer);
+    chip.remove();
+    m.style.display = '';
+    if (swMini && swMini.chip === chip) swMini = null;
+  });
+  root.appendChild(chip);
+  swMini = { chip: chip, modal: m, timer: timer, t0: t0, label: label, prog: null };
+  toast('切换已在后台运行，可继续使用面板', true);
+}
+function swMiniClear() {
+  if (!swMini) return null;
+  var mini = swMini;
+  clearInterval(mini.timer);
+  try { mini.chip.remove(); } catch (_) {}
+  swMini = null;
+  return mini;
+}
+// 弹窗内步骤进度条（会话同步阶段）：步骤列表下方细进度条 + 数字（弹窗可见时由 pollSwitch 回调驱动）
+function swModalProgress(m, p) {
+  var box = m.querySelector('#wd-sw');
+  if (!box) return;
+  var el = m.querySelector('#wd-sw-prog');
+  if (!p || !p.total) { if (el) el.remove(); return; }
+  if (!el) {
+    el = document.createElement('div'); el.id = 'wd-sw-prog';
+    el.style.cssText = 'margin:10px 2px 2px';
+    el.innerHTML = '<div style="height:5px;border-radius:4px;background:var(--wsoft);overflow:hidden"><div id="wd-sw-prog-bar" style="height:100%;width:0;background:var(--wda);border-radius:4px;transition:width .25s"></div></div>' +
+      '<div id="wd-sw-prog-t" class="hint" style="margin-top:5px">正在同步会话…</div>';
+    box.appendChild(el);
+  }
+  var done = (p.copied||0)+(p.skipped||0)+(p.failed||0);
+  var pct = Math.min(100, Math.round(done / p.total * 100));
+  var bar = el.querySelector('#wd-sw-prog-bar'); if (bar) bar.style.width = pct + '%';
+  var t = el.querySelector('#wd-sw-prog-t'); if (t) t.textContent = '同步会话 ' + done + '/' + p.total + '（复制 ' + (p.copied||0) + ' · 跳过 ' + (p.skipped||0) + (p.failed ? ' · 失败 ' + p.failed : '') + '）';
+}
 function switchFlow(id, btn, opts) {
   opts = opts || {};
   var reloginHint = opts.relogin
@@ -1948,46 +2245,90 @@ function switchFlow(id, btn, opts) {
   var a = state.accounts.filter(function(x){ return x.id === id; })[0];
   var m = openModal((opts.relogin ? '重新登录 · ' : '切换到「') + esc(a ? a.nickname : id) + (opts.relogin ? '' : '」'),
     reloginHint +
-    '<div class="hint" style="margin-bottom:12px">将执行：备份当前 → 写入目标凭据 → 会话保留（复制最近会话）→ 页面导航生效（必要时自动重启客户端）；全程约 5–15 秒，聊天记录跟随切换。</div>' +
+    '<div class="hint" style="margin-bottom:12px">将执行：备份当前 → 写入目标凭据 → 会话保留（全量复制源账号会话）+ 记忆迁移 → 页面导航生效（必要时自动重启客户端）；耗时视会话量而定（大账号全量同步可能数分钟），聊天记录与记忆跟随切换；中途退出也会在后台补同步。</div>' +
     '<div class="steps" id="wd-sw"></div>',
     '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--wt2);margin-right:auto"><input type="checkbox" checked> 下次不再提示</label>' +
     '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-sw-go">开始切换</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
   m.querySelector('#wd-sw-go').addEventListener('click', function(){
     var go = m.querySelector('#wd-sw-go'); go.disabled = true;
+    var swLabel = '切换' + (opts.relogin ? '' : '到「' + (a ? a.nickname : id) + '」');
+    // 运行期：锁遮罩、X 与「取消」都转为最小化（daemon 侧任务无法取消，不能让用户误以为已中止）
+    m._locked = true;
+    var xbtn = m.querySelector('[data-close]');
+    if (xbtn) {
+      var nx = xbtn.cloneNode(true);
+      nx.setAttribute('data-tip', '最小化到后台');
+      xbtn.replaceWith(nx);
+      nx.addEventListener('click', function(){ swMiniStart(m, swLabel); });
+    }
+    var bf = m.querySelector('.bf');
+    var cx = bf.querySelector('[data-x]');
+    if (cx) cx.remove();
+    var miniBtn = document.createElement('button');
+    miniBtn.className = 'btn ghost'; miniBtn.textContent = '最小化';
+    miniBtn.addEventListener('click', function(){ swMiniStart(m, swLabel); });
+    bf.insertBefore(miniBtn, go);
     m.querySelector('#wd-sw').innerHTML =
-      step(1,'备份当前账号') + step(2,'写入目标凭据') + step(3,'刷新页面生效') + step(4,'读取新账号');
+      step(1,'备份当前账号') + step(2,'写入目标凭据') + step(3,'同步会话与记忆') + step(4,'刷新生效并读取新账号');
     var steps = m.querySelectorAll('.step');
     function mark(i, cls, ic){ steps[i].className = 'step ' + cls; steps[i].querySelector('.sic').innerHTML = ic; }
     var okc = '<span style="color:var(--wg-t)">' + ICONS.check + '</span>';
-    mark(0,'doing','<span class="spin"></span>');
+    var spin = '<span class="spin"></span>';
+    mark(0,'doing',spin);
     api('/api/switch', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id})})
       .then(function(r){
+        if (!r.taskId) return r; // 兼容旧版 daemon：直接返回结果
+        swTaskSet(r.taskId);
+        mark(0,'done',okc); mark(1,'doing',spin);
+        return pollSwitch(r.taskId, function(p){
+          if (m.style.display !== 'none') swModalProgress(m, p); // 弹窗可见：步骤下进度条
+          swMiniProgress(p); // 最小化胶囊：文字进度
+        });
+      })
+      .then(function(r){
+        var mini = swMiniClear();
+        if (mini && mini.modal === m && m.style.display === 'none') {
+          // 最小化期间完成：不弹窗，胶囊处 toast 收尾
+          m.remove();
+          toast('已切换到「' + (r.nickname || id) + '」' + (r.mem && r.mem.migrated ? '，记忆已同步' : '') + (r.note ? '（' + r.note + '）' : ''), true);
+          refresh();
+          return;
+        }
+        swTaskClear();
         var keep = r.keep || {};
         var keepLine = '会话保留：复制 ' + (keep.copied||0) + ' · 跳过 ' + (keep.skipped||0) + ' · 失败 ' + (keep.failed||0) +
           (keep.reason ? '（' + esc(keep.reason) + '）' : '');
+        var memLine = r.mem ? ' · 记忆' + (r.mem.migrated ? '已同步' : '无变化') : '';
         mark(0,'done',okc); mark(1,'done',okc); mark(2,'done',okc);
         mark(3,'done',okc);
         var box = m.querySelector('.bb');
         box.innerHTML = '<div style="display:flex;flex-direction:column;align-items:center;gap:9px;padding:12px 0 6px">' +
           '<span style="width:42px;height:42px;border-radius:50%;background:var(--wg-weak);color:var(--wg-t);display:flex;align-items:center;justify-content:center">' + ICONS.check + '</span>' +
           '<b style="font-size:14.5px">已切换到「' + esc(r.nickname || id) + '」</b>' +
-          '<div class="hint">' + esc(keepLine) +
+          '<div class="hint">' + esc(keepLine) + memLine +
           (r.changed === false ? ' · 该账号已是当前账号' : (r.reload ? ' · 页面已刷新生效' : ' · ' + esc(r.note || ''))) + '</div></div>';
         m.querySelector('.bf').innerHTML = '<button class="btn pri" data-x2>完成</button>';
         m.querySelector('[data-x2]').addEventListener('click', function(){ closeModal(); refresh(); });
         toast(opts.relogin
           ? '已切换到 ' + (r.nickname || id) + ' · 请在登录页完成登录，成功后自动入池'
-          : '已切换到 ' + (r.nickname || id) + '，保留 ' + (keep.copied||0) + ' 个会话');
+          : '已切换到 ' + (r.nickname || id) + '，保留 ' + (keep.copied||0) + ' 个会话' + (r.mem && r.mem.migrated ? '，记忆已同步' : ''));
       })
       .catch(function(e){
+        var mini = swMiniClear();
+        if (mini && mini.modal === m && m.style.display === 'none') {
+          m.remove();
+          toast('切换失败：' + e.message, false);
+          refresh();
+          return;
+        }
         mark(0,'done',okc);
         var box = m.querySelector('.bb'); var first = box.querySelector('.hint');
         var err = document.createElement('div'); err.className = 'hint'; err.style.color = e.busy ? 'var(--wo-t)' : 'var(--wr-t)';
         var st1 = m.querySelectorAll('.step')[1];
         if (e.busy) {
           // 上一轮切换仍在进行（身份校验/重启客户端可能耗时 1 分钟），不是失败
-          if (st1) { st1.className = 'step doing'; st1.querySelector('.sic').innerHTML = '<span class="spin"></span>'; }
+          if (st1) { st1.className = 'step doing'; st1.querySelector('.sic').innerHTML = spin; }
           err.textContent = '已有切换正在进行（' + e.message + '），请等待其完成后再试';
         } else {
           if (st1) { st1.className = 'step'; st1.querySelector('.sic').textContent = '✕'; st1.querySelector('.sic').style.color = 'var(--wr-t)'; }
@@ -2031,7 +2372,7 @@ function openModal(title, bodyHtml, footHtml) {
     '<div class="bb">' + bodyHtml + '</div><div class="bf">' + footHtml + '</div></div>';
   root.appendChild(ov);
   ov.querySelector('[data-close]').addEventListener('click', closeModal);
-  ov.addEventListener('click', function(e){ if (e.target === ov) closeModal(); });
+  ov.addEventListener('click', function(e){ if (!ov._locked && e.target === ov) closeModal(); }); // _locked=运行期防误关
   return ov;
 }
 function closeModal(){ var m = root.querySelector('.wdmodal'); if (m) m.remove(); }
@@ -2053,6 +2394,7 @@ var healTimer = setInterval(function(){
   detectTheme();
 }, 3000);
 detectTheme();
+setTimeout(resumeSwitchTask, 1000); // 页面导航/重启后接续未完成的切换任务
 
 // 点击非面板区域自动收起（capture 捕获，官方 React 的 stopPropagation 不影响判断）。
 // 弹窗打开时其毛玻璃遮罩铺满视口且在 wd-root 内，点击只会命中遮罩自身，不会误关面板。

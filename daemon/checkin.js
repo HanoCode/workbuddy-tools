@@ -58,24 +58,38 @@ async function checkinUidInner(uid) {
       const cls = classify({ httpOk: r.ok, code, message: msg });
       if (cls.ok && !cls.already) {
         const reward = j.data && (j.data.credit ?? j.data.reward ?? j.data.increaseCredit);
-        stateSave(uid, { ok: true, reward: reward ?? null });
-        log('checkin', `签到成功 uid=${uid.slice(0, 8)}…${reward != null ? ` +${reward}` : ''}`);
-        return { uid, ok: true, reward: reward ?? null };
+        // 服务端回读确认：不把 HTTP 200 直接当签到到账
+        const v = await require('./verify.js').verifyCheckinAfterClaim(uid);
+        const status = v.status;
+        if (status === 'CLAIMED') {
+          stateSave(uid, { ok: true, reward: reward ?? null, verified: true, status, evidence: v.evidence });
+          log('checkin', `签到成功（回读确认）uid=${uid.slice(0, 8)}…${reward != null ? ` +${reward}` : ''}`);
+          return { uid, ok: true, reward: reward ?? null, verified: true, status };
+        }
+        if (status === 'UNVERIFIED') {
+          stateSave(uid, { ok: true, reward: reward ?? null, verified: false, status });
+          log('checkin', `签到提交成功但回读端点不可用 uid=${uid.slice(0, 8)}…（沿用响应判定）`);
+          return { uid, ok: true, reward: reward ?? null, verified: false, status };
+        }
+        const reason = v.evidence && (v.evidence.error || v.evidence.reason) || '签到提交后未回读确认，下轮重试';
+        stateSave(uid, { ok: false, reward: reward ?? null, verified: false, status, reason });
+        log('checkin', `签到未确认 uid=${uid.slice(0, 8)}… status=${status} ${reason}`);
+        return { uid, ok: false, pending: status === 'PENDING', verified: false, status, reason };
       }
       if (cls.already) {
-        stateSave(uid, { ok: true, skipped: true });
-        return { uid, ok: true, skipped: true, reason: '今日已签到' };
+        stateSave(uid, { ok: true, skipped: true, verified: true, status: 'ALREADY' });
+        return { uid, ok: true, skipped: true, verified: true, status: 'ALREADY', reason: '今日已签到' };
       }
       if (cls.inactive) {
-        stateSave(uid, { ok: false, reason: '签到活动未开启' });
-        return { uid, ok: false, reason: '签到活动未开启' };
+        stateSave(uid, { ok: false, status: 'INACTIVE', reason: '签到活动未开启' });
+        return { uid, ok: false, status: 'INACTIVE', reason: '签到活动未开启' };
       }
       last = `${r.status} ${cls.code ?? ''} ${msg}`.trim();
     } catch (e) { last = e.message; }
   }
-  stateSave(uid, { ok: false, reason: last });
+  stateSave(uid, { ok: false, verified: false, status: 'FAILED', reason: last });
   log('checkin', `签到失败 uid=${uid.slice(0, 8)}…: ${last}`);
-  return { uid, ok: false, reason: last };
+  return { uid, ok: false, verified: false, status: 'FAILED', reason: last };
 }
 
 // per-uid 互斥：同一账号的签到与手动触发/调度器串行执行

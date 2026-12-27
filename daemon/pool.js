@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { DATA_DIR, AUTH_FILE, extensionAuth, atomicWrite, readJson, log, sha8 } = require('./core.js');
+const pp = require('./platform-paths.js');
 
 const ACCOUNTS_DIR = path.join(DATA_DIR, 'accounts');
 const APPAUTH_DIR = path.join(DATA_DIR, 'appauth');
@@ -14,9 +15,10 @@ const LOGOUT_SUFFIX = '.logout-origin.json'; // 官方登出标记相关文件�
 // 应用级登录存储（5.14+ 应用把 UI 登录迁到了 ~/.workbuddy/auth/）：
 //   NODE_ENV=development 时应用读写 -dev 文件（本工具拉起客户端即此模式）。
 // 切换 UI 身份必须写这里；扩展层登录文件（extensionAuth）继续同步写以兼容插件身份。
-const APP_AUTH_DIR = process.env.WD_APP_AUTH_DIR || path.join(process.env.HOME || '/', '.workbuddy', 'auth');
-const APP_AUTH_NAME = process.env.WD_APP_AUTH_NAME || (process.env.NODE_ENV === 'development' ? 'workbuddy-desktop-dev.info' : 'workbuddy-desktop.info');
-const APP_AUTH_FILE = path.join(APP_AUTH_DIR, APP_AUTH_NAME);
+const APP_AUTH_DIR = pp.appAuthDir();
+const APP_AUTH_NAME = pp.appAuthName();
+const APP_AUTH_FILE = pp.appAuthFile();
+const APP_AUTH_VARIANTS = pp.appAuthVariants();
 
 function metaRead() { return readJson(META_FILE, { accounts: {} }) || { accounts: {} }; }
 function metaWrite(meta) { atomicWrite(META_FILE, JSON.stringify(meta, null, 2), 0o600); }
@@ -116,13 +118,14 @@ function listAccounts() {
       isCurrent: !!(current && current.uid === uid),
       enabled: m.disabled !== true,
       sticky: m.sticky === true,
+      group: typeof m.group === 'string' ? m.group : '',
       hasAppAuth: fs.existsSync(path.join(APPAUTH_DIR, `${uid}.info`)),
     });
   }
   // meta 里有而文件缺失的账号标记 missing（旧数据异常时不隐藏）
   for (const [uid, m] of Object.entries(meta.accounts || {})) {
     if (out.some((a) => a.uid === uid)) continue;
-    out.push({ id: uid, uid, nickname: displayName(uid, meta), uin: m.uin || '', note: typeof m.note === 'string' ? m.note : '', firstSeen: m.firstSeen || null, lastSeen: m.lastSeen || null, isCurrent: !!(current && current.uid === uid), missing: true, enabled: m.disabled !== true, sticky: m.sticky === true });
+    out.push({ id: uid, uid, nickname: displayName(uid, meta), uin: m.uin || '', note: typeof m.note === 'string' ? m.note : '', firstSeen: m.firstSeen || null, lastSeen: m.lastSeen || null, isCurrent: !!(current && current.uid === uid), missing: true, enabled: m.disabled !== true, sticky: m.sticky === true, group: typeof m.group === 'string' ? m.group : '' });
   }
   out.sort((a, b) => (b.isCurrent - a.isCurrent) || (b.lastSeen || 0) - (a.lastSeen || 0));
   return out;
@@ -131,6 +134,7 @@ function listAccounts() {
 // 切换：把目标备份原字节写回官方登录位；清理登出标记；随后由调用方刷新页面使生效。
 // 防误写：目标备份必须有明文 uid 且与文件名一致（同原版 switchTo 的 identity 校验）。
 function switchAccount(id) {
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(String(id || ''))) return { ok: false, error: '账号 id 无效' };
   const file = path.join(ACCOUNTS_DIR, `${String(id)}.info`);
   const raw = (() => { try { return fs.readFileSync(file); } catch (_) { return null; } })();
   if (!raw) return { ok: false, error: '该账号没有本地备份' };
@@ -154,8 +158,8 @@ function switchAccount(id) {
   const appSrc = path.join(APPAUTH_DIR, `${uid}.info`);
   try {
     const appRaw = fs.readFileSync(appSrc);
-    for (const name of ['workbuddy-desktop-dev.info', 'workbuddy-desktop.info']) {
-      atomicWrite(path.join(APP_AUTH_DIR, name), appRaw, 0o600);
+    for (const target of APP_AUTH_VARIANTS) {
+      atomicWrite(target, appRaw, 0o600);
     }
     hasAppAuth = true;
   } catch (_) { /* 目标无应用级备份 */ }
@@ -217,22 +221,28 @@ function startWatching(scheduleBackup) {
   return schedule;
 }
 
-// 删除账号（防复活语义，同原版 deleteAccount）：拒绝删除当前账号；
-// 删除扩展层备份 + 应用级备份 + meta 条目（保留血缘中已复制副本的记录——副本属目标账号）。
-function deleteAccount(id) {
+// 删除账号（防复活语义）：拒绝删除当前账号；默认进回收站（可恢复），toTrash:false 才永久删除。
+// 保留血缘中已复制副本的记录——副本属目标账号。
+function deleteAccount(id, { toTrash = true } = {}) {
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(String(id || ''))) return { ok: false, error: '账号 id 无效' };
   const current = readCurrent();
   if (current && current.uid === id) return { ok: false, error: '不能删除当前登录账号（请先切换到其他账号）' };
-  const removed = [];
-  for (const f of [path.join(ACCOUNTS_DIR, `${id}.info`), path.join(APPAUTH_DIR, `${id}.info`)]) {
-    try { fs.unlinkSync(f); removed.push(path.basename(f)); } catch (_) {}
-  }
   const meta = metaRead();
-  if (meta.accounts && meta.accounts[id]) {
-    delete meta.accounts[id];
-    metaWrite(meta);
+  const entry = meta.accounts && meta.accounts[id] ? meta.accounts[id] : null;
+  const files = [path.join(ACCOUNTS_DIR, `${id}.info`), path.join(APPAUTH_DIR, `${id}.info`)].filter((f) => fs.existsSync(f));
+  if (!files.length && !entry) return { ok: false, error: '账号不存在或已删除' };
+  if (toTrash && files.length) {
+    const r = require('./trash.js').put('account', files, { label: displayName(id, meta), metaEntries: entry ? { [id]: entry } : null });
+    if (!r.ok) return r;
+    if (entry) { delete meta.accounts[id]; metaWrite(meta); }
+    log('pool', `账号已移入回收站 uid=${String(id).slice(0, 8)}…（${r.id}）`);
+    return { ok: true, trashed: r.id, removed: files.length };
   }
-  log('pool', `账号已删除 uid=${String(id).slice(0, 8)}…（${removed.length} 个文件）`);
+  const removed = [];
+  for (const f of files) { try { fs.unlinkSync(f); removed.push(path.basename(f)); } catch (_) {} }
+  if (entry) { delete meta.accounts[id]; metaWrite(meta); }
+  log('pool', `账号已永久删除 uid=${String(id).slice(0, 8)}…（${removed.length} 个文件）`);
   return { ok: true, removed };
 }
 
-module.exports = { ACCOUNTS_DIR, APPAUTH_DIR, APP_AUTH_DIR, APP_AUTH_NAME, APP_AUTH_FILE, readCurrent, backupCurrent, listAccounts, switchAccount, deleteAccount, readBackupAccountBrief, saveExternalAccount, setAccountFlags, startWatching, displayName };
+module.exports = { ACCOUNTS_DIR, APPAUTH_DIR, APP_AUTH_DIR, APP_AUTH_NAME, APP_AUTH_FILE, readCurrent, backupCurrent, listAccounts, switchAccount, deleteAccount, readBackupAccountBrief, saveExternalAccount, setAccountFlags, startWatching, displayName, metaRead, metaWrite };

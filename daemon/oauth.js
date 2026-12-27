@@ -7,8 +7,8 @@
 // 5) 以当前登录文件为模板合成新账号信封 → 只写备份、不动当前登录文件
 const crypto = require('node:crypto');
 const path = require('node:path');
-const { exec } = require('node:child_process');
 const { AUTH_FILE, DATA_DIR, log, readJson } = require('./core.js');
+const { openExternal } = require('./platform-paths.js');
 const pool = require('./pool.js');
 const health = require('./health.js');
 
@@ -18,11 +18,7 @@ const TTL_MS = 5 * 60 * 1000;
 
 const states = new Map(); // loginId → {state, expiresAt, authUrl, account| null, error}
 
-function openInBrowser(url) {
-  if (process.platform === 'darwin') exec(`open '${url}'`);
-  else if (process.platform === 'win32') exec(`start "" "${url}"`);
-  else exec(`xdg-open '${url}'`);
-}
+function openInBrowser(url) { openExternal(url); }
 
 async function jFetch(url, opts = {}) {
   const r = await fetch(url, { signal: AbortSignal.timeout(10000), ...opts });

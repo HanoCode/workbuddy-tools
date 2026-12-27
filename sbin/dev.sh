@@ -30,5 +30,17 @@ if [ "$NO_CLIENT" != "--no-client" ] && ! curl -sf --max-time 1 "http://127.0.0.
     nohup "$APP_BIN" "--remote-debugging-port=$WBSWITCH_CDP_PORT" >/dev/null 2>&1 &
 fi
 
-echo "[dev] daemon 前台运行（node --watch，改动 daemon/panel 自动重启；Ctrl+C 退出）"
-exec node --watch "$DIR/daemon/daemon.js"
+echo "[dev] daemon 前台运行（node --watch，改动 daemon/panel 自动重启；Ctrl+C 退出并重启 WorkBuddy 普通模式）"
+
+cleanup() {
+  trap - INT TERM
+  kill "$WATCH_PID" 2>/dev/null || true
+  wait "$WATCH_PID" 2>/dev/null || true
+  PROFILE="$PROFILE" bash "$DIR/scripts/stop.sh"
+  exit 0
+}
+trap cleanup INT TERM
+
+node --watch "$DIR/daemon/daemon.js" &
+WATCH_PID=$!
+wait "$WATCH_PID"

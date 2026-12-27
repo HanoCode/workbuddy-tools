@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# relaunch-with-cdp.sh —— 一键启动 WorkDaddy Lite（macOS）
+# relaunch-with-cdp.sh —— 一键启动 WorkBuddy Tools（macOS）
 # 行为：确保 daemon 运行 → 以调试端口拉起 WorkBuddy → 面板自动注入。
 # 说明：面板注入是纯 UI 挂载，不修改官方任何文件；关闭工具时用 scripts/stop.sh。
 set -uo pipefail

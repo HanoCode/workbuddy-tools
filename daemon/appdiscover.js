@@ -86,21 +86,41 @@ function discoverApps() {
       if (bin && !seen.has(bin)) { seen.add(bin); out.push({ name, appPath, bin, profile }); }
     }
   } else if (process.platform === 'win32') {
-    const local = process.env.LOCALAPPDATA || '';
+    const local = process.env.LOCALAPPDATA || path.join(os.homedir(), 'AppData', 'Local');
     const roots = [path.join(local, 'Programs'), 'C:\\Program Files', 'C:\\Program Files (x86)'];
     for (const root of roots) {
       let entries; try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { continue; }
       for (const e of entries) {
-        if (!e.isDirectory() || !/workbuddy|codebuddy/i.test(e.name)) continue;
-        for (const exe of ['WorkBuddy.exe', 'WorkBuddyAI.exe', 'CodeBuddy.exe', 'CodeBuddyAI.exe']) {
-          const p = path.join(root, e.name, exe);
-          if (fs.existsSync(p) && !seen.has(p)) { seen.add(p); out.push({ name: e.name, appPath: path.join(root, e.name), bin: p, profile: hintProfile(e.name + ' ' + exe, p) }); }
+        if (!e.isDirectory()) continue;
+        const dir = path.join(root, e.name);
+        let files; try { files = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { continue; }
+        for (const f of files) {
+          if (!f.isFile() || !/\.exe$/i.test(f.name) || !/workbuddy|codebuddy/i.test(f.name)) continue;
+          const p = path.join(dir, f.name);
+          if (seen.has(p)) continue;
+          seen.add(p);
+          const label = e.name + ' ' + f.name;
+          out.push({ name: label, appPath: dir, bin: p, profile: hintProfile(label, p) });
         }
       }
     }
   } else {
-    for (const p of ['/opt/WorkBuddy/workbuddy', '/opt/WorkBuddy/workbuddy-ai', '/opt/CodeBuddy/codebuddy', '/opt/CodeBuddy/codebuddy-ai']) {
-      try { if (fs.existsSync(p) && !seen.has(p)) { seen.add(p); out.push({ name: path.basename(p), appPath: path.dirname(p), bin: p, profile: hintProfile(p, p) }); } } catch (_) {}
+    const roots = ['/opt', '/usr/share', path.join(os.homedir(), '.local', 'share')];
+    for (const root of roots) {
+      let entries; try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) { continue; }
+      for (const e of entries) {
+        if (!e.isDirectory() || !/workbuddy|codebuddy/i.test(e.name)) continue;
+        const dir = path.join(root, e.name);
+        let files; try { files = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) {}
+        for (const f of files || []) {
+          if (!f.isFile() || !/workbuddy|codebuddy/i.test(f.name)) continue;
+          const p = path.join(dir, f.name);
+          try { fs.accessSync(p, fs.constants.X_OK); } catch (_) { continue; }
+          if (seen.has(p)) continue;
+          seen.add(p);
+          out.push({ name: e.name, appPath: dir, bin: p, profile: hintProfile(e.name + ' ' + f.name, p) });
+        }
+      }
     }
   }
   return out.filter((a) => a.profile);

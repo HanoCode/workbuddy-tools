@@ -1,11 +1,11 @@
 'use strict';
-// daemon.js —— WorkDaddy Lite 守护进程入口
+// daemon.js —— WorkBuddy Tools 守护进程入口
 // 职责：本地 API（127.0.0.1:47832，token 鉴权）+ CDP 面板通道 + 账号池数据面。
 // 安全：仅回环监听；响应不含任何凭据；日志不写令牌。
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { DATA_DIR, AUTH_FILE, ensureDirs, log, readJson, nowStr, acquireInstanceLock, releaseInstanceLock, withUidLock } = require('./core.js');
+const { DATA_DIR, AUTH_FILE, ensureDirs, log, readJson, nowStr, atomicWrite, acquireInstanceLock, releaseInstanceLock, withUidLock } = require('./core.js');
 const adapter = require('./adapter.js');
 const pool = require('./pool.js');
 const { CdpChannel } = require('./channels/cdp.js');
@@ -15,6 +15,7 @@ const convert = require('./convert.js');
 const sessionCleanup = require('./session-cleanup.js');
 const authstate = require('./authstate.js');
 const sessionKeep = require('./session-keep.js');
+const memoryKeep = require('./memory-keep.js');
 const health = require('./health.js');
 const growth = require('./growth.js');
 const scheduler = require('./scheduler.js');
@@ -34,6 +35,15 @@ const sleep = require('./sleep.js');
 const autostart = require('./autostart.js');
 const updater = require('./updater.js');
 const appdiscover = require('./appdiscover.js');
+const { bootEnsureClient } = require('./boot-client.js');
+const groups = require('./groups.js');
+const trash = require('./trash.js');
+const configPack = require('./config-pack.js');
+const poolSelect = require('./pool-select.js');
+const sessionSync = require('./session-sync.js');
+const growthPlus = require('./growth-plus.js');
+const doctor = require('./doctor.js');
+const verify = require('./verify.js');
 
 // 切换互斥锁：防止并发 /api/switch 交叉写登录文件（原版 assertAccountSwitchIdle 语义）
 let switchInFlight = null;
@@ -45,6 +55,55 @@ async function switchAccountFlow(id) {
   })();
   return switchInFlight;
 }
+// 异步切换任务：POST /api/switch 立即返回 taskId，daemon 后台执行，面板轮询结果。
+// 避免 Page.navigate / restartClient 销毁发起请求的页面导致 fetch 被中断（Failed to fetch）。
+// 任务落盘 switch-task.json：daemon 中途被杀/重启后，boot 时如实上报结果并自动补跑会话保留 + 记忆迁移。
+const SWITCH_TASK_FILE = path.join(DATA_DIR, 'switch-task.json');
+let switchTask = null;
+function switchTaskPersist() {
+  if (!switchTask) return;
+  try { atomicWrite(SWITCH_TASK_FILE, JSON.stringify(switchTask), 0o600); } catch (_) {}
+}
+// 会话同步进度：逐条回调（来自 preserveSessions），节流落盘（2s），/api/switch/poll 透传给面板画进度条
+let switchProgFlushAt = 0;
+function switchTaskProgress(p) {
+  if (!switchTask || switchTask.status !== 'running') return;
+  switchTask.progress = { phase: 'keep', copied: p.copied || 0, skipped: p.skipped || 0, failed: p.failed || 0, total: p.total || 0 };
+  const now = Date.now();
+  if (now - switchProgFlushAt > 2000) { switchProgFlushAt = now; switchTaskPersist(); }
+}
+function switchStart(id) {
+  if (switchTask && switchTask.status === 'running') return { ok: false, error: '切换进行中，请稍候', busy: true };
+  const taskId = crypto.randomBytes(8).toString('hex');
+  const src = pool.readCurrent();
+  switchTask = { taskId, status: 'running', startedAt: Date.now(), phase: 'started',
+    id: String(id), srcUid: src ? src.uid : null, dstUid: String(id), keep: null, mem: null, result: null, error: null };
+  switchTaskPersist();
+  switchAccountFlow(id).then((result) => {
+    if (switchTask && switchTask.taskId === taskId) {
+      switchTask.status = 'done'; switchTask.result = result; switchTask.finishedAt = Date.now();
+      switchTaskPersist();
+    }
+  }).catch((e) => {
+    if (switchTask && switchTask.taskId === taskId) {
+      switchTask.status = 'error'; switchTask.error = e.message; switchTask.finishedAt = Date.now();
+      switchTaskPersist();
+      log('switch', `切换任务异常: ${e.message}`);
+    }
+  });
+  return { ok: true, taskId, status: 'running' };
+}
+function switchPoll(p) {
+  const taskId = p && typeof p === 'object' ? p.taskId : p;
+  const t = switchTask;
+  if (!t) return { ok: false, error: '无切换任务' };
+  if (taskId && t.taskId !== String(taskId)) return { ok: false, error: '切换任务不存在或已过期' };
+  if (t.status === 'done') return { ok: true, status: 'done', result: t.result };
+  if (t.status === 'error') return { ok: true, status: 'error', error: t.error };
+  const running = { ok: true, status: 'running', taskId: t.taskId };
+  if (t.progress) running.progress = t.progress;
+  return running;
+}
 
 async function switchImpl(id) {
   const before = pool.readCurrent();
@@ -54,12 +113,14 @@ async function switchImpl(id) {
 
     const r = pool.switchAccount(id);
     if (!r.ok) return r;
+    if (switchTask) { switchTask.dstUid = r.uid; switchTask.phase = 'written'; switchTaskPersist(); }
     if (!r.switched) return { ok: true, changed: false, reason: r.reason, uid: r.uid, nickname: (pool.readCurrent() || {}).nickname };
     // 会话保留：源账号 → 目标账号（失败不阻断切换）；结果落 keep-history.json 供面板/控制台
     let keep = null;
     if (before && before.uid) {
-      try { keep = sessionKeep.preserveSessions(before.uid, r.uid); }
+      try { keep = await sessionKeep.preserveSessions(before.uid, r.uid, 0, switchTaskProgress); } // 0 = 源账号全量；进度实时上报面板
       catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; log('switch', `会话保留异常: ${e.message}`); }
+      if (switchTask) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
       try {
         sessionKeep.historyAppend({
           from: before.uid, fromNickname: before.nickname,
@@ -68,6 +129,13 @@ async function switchImpl(id) {
           reason: keep.reason || null, trigger: 'switch',
         });
       } catch (_) {}
+    }
+    // 记忆迁移：源账号 agent 记忆并入目标账号记忆文件（失败不阻断切换）
+    let mem = null;
+    if (before && before.uid) {
+      try { mem = memoryKeep.migrateMemory(before.uid, r.uid); }
+      catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
+      if (switchTask) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
     }
     // 置顶同步：把源账号已置顶的会话映射为目标账号「副本」的置顶队列（目标生效后由页面 SDK 落地）
     try { if (before && before.uid && r.uid) sessionMaint.pinsEnqueueForSwitch(before.uid, r.uid); } catch (_) {}
@@ -80,36 +148,41 @@ async function switchImpl(id) {
       const conv = convert.convertAndApply(r.uid, r.nickname);
       if (conv.ok) { r.hasAppAuth = true; log('switch', '已自动转换应用级凭据'); }
       else {
-        return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, effect: 'credentials-only',
+        return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect: 'credentials-only',
           note: '该账号缺少应用级凭据且自动转换失败（' + conv.reason + '）：请在客户端登录一次该账号后重试' };
       }
     }
     let effect = 'navigate';
     const targetMeta = pool.readBackupAccountBrief(r.uid);
-    // 双信号校验：observation 文件（轻量，客户端接受新存储后自动更新）→ CDP JWT 抓包（兜底）
-    const identityOk = async () => {
-      try { if (await authstate.waitForUid(expectUid, 15000)) return true; } catch (_) {}
-      try { return await cdp.verifyWebappUid(expectUid); } catch (_) { return false; }
-    };
+    // 身份生效（单次重启纪律）：先走导航免重启路径——JWT 监听先于导航挂载（SPA 启动后会剥掉
+    // accountSnapshot 参数，二次 reload 会丢快照退回旧身份，导致「导航→校验必败→额外多重启一次」）；
+    // 20s 内未见目标 uid 才重启一次。observation 指针只在客户端真正接受新登录存储（重启）后翻转，
+    // 故只作为重启路径的主信号，导航路径不以此为准。
+    let navOk = false;
     try {
-      await cdp.navigateToAccount(targetMeta || { uid: r.uid, nickname: r.nickname });
-      if (await identityOk()) effect = 'navigate';
-      else throw new Error('identity-mismatch');
-    } catch (_) {
+      navOk = await cdp.captureWebappUid(expectUid, {
+        budgetMs: 20000,
+        trigger: async () => { await cdp.navigateToAccount(targetMeta || { uid: r.uid, nickname: r.nickname }); },
+      });
+    } catch (_) { navOk = false; }
+    if (!navOk) {
       effect = 'restart';
       try {
         const { restartClient } = require('./client.js');
         await restartClient({ appBin: process.env.WD_APP_BIN, cdpPort: CDP_PORT, log: (m) => log('switch', m) });
         cdp.forceReconnect();
         await cdp.waitInjected(60000);
-        effect = (await identityOk()) ? 'restart-verified' : 'restart';
+        let ok = false;
+        try { ok = await authstate.waitForUid(expectUid, 20000); } catch (_) {}
+        if (!ok) { try { ok = await cdp.verifyWebappUid(expectUid); } catch (_) {} }
+        effect = ok ? 'restart-verified' : 'restart';
       } catch (e) {
-        return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, effect: 'restart-failed', note: '已写入凭据；请手动重启 WorkBuddy 使其生效（' + e.message + '）' };
+        return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect: 'restart-failed', note: '已写入凭据；请手动重启 WorkBuddy 使其生效（' + e.message + '）' };
       }
     }
     // 目标身份就绪后尝试落地置顶队列（失败留队列静默降级）
     try { await sessionMaint.pinsFlush(cdp); } catch (_) {}
-    return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
+    return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
  
 }
 
@@ -120,11 +193,11 @@ const CDP_PORT = Number(process.env.WBSWITCH_CDP_PORT || 9222);
 ensureDirs();
 // ---- 单实例锁（daemon.lock）：同 DATA_DIR 第二个实例直接退出（watchdog 见 code=3 不再拉起） ----
 const instanceLock = acquireInstanceLock();
-if (!instanceLock.ok) { console.error(`WorkDaddy Lite daemon 已在运行（pid=${instanceLock.pid}）`); process.exit(3); }
+if (!instanceLock.ok) { console.error(`WorkBuddy Tools daemon 已在运行（pid=${instanceLock.pid}）`); process.exit(3); }
 process.on('exit', () => { try { releaseInstanceLock(); } catch (_) {} });
 // 官方限流观测（code 6000/6004）→ 限流台账
 adapter.setRateLimitSink((info) => { try { ratelimit.record(info); } catch (_) {} });
-log('boot', `WorkDaddy Lite v${VERSION} 启动 · data=${DATA_DIR}`);
+log('boot', `WorkBuddy Tools v${VERSION} 启动 · data=${DATA_DIR}`);
 try { const fin = updater.finalizeOnBoot(); if (fin && fin.confirmed) log('boot', `更新已生效：v${fin.from} → v${fin.to}`); } catch (_) {}
 
 // ---- API Token（32 字节 hex，存 .api-token 0600；面板注入时下发） ----
@@ -154,8 +227,51 @@ function scheduleBackup(why) {
 pool.backupCurrent('boot');
 pool.startWatching(scheduleBackup);
 
+// ---- 中断切换恢复：上个进程死在切换中途 → 如实上报结果 + 自动补跑会话保留/记忆迁移 ----
+(function recoverSwitchTask() {
+  const t = readJson(SWITCH_TASK_FILE, null);
+  if (!t || t.status !== 'running') return;
+  switchTask = { ...t };
+  const nameOf = (uid) => (pool.listAccounts().find((a) => a.uid === uid) || {}).nickname || uid;
+  if (Date.now() - (t.startedAt || 0) > 2 * 60 * 60 * 1000) {
+    switchTask.status = 'error'; switchTask.error = '切换任务超过 2 小时未完成，已过期（请重新切换）';
+    switchTaskPersist(); return;
+  }
+  if (t.phase === 'started' || !t.dstUid || !t.srcUid) {
+    switchTask.status = 'error'; switchTask.error = 'daemon 在写入凭据阶段中断，切换未完成，请重新切换';
+    switchTaskPersist(); log('switch', '检测到未完成的切换任务（凭据写入阶段中断）'); return;
+  }
+  log('switch', `检测到中断的切换任务 ${String(t.srcUid).slice(0, 8)}…→${String(t.dstUid).slice(0, 8)}…，后台补跑会话保留 + 记忆迁移`);
+  (async () => {
+    let keep = t.keep || null;
+    if (t.phase !== 'keep-done' && t.phase !== 'mem-done') {
+      try { keep = await sessionKeep.preserveSessions(t.srcUid, t.dstUid, 0, switchTaskProgress); }
+      catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; }
+      if (switchTask) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
+    }
+    let mem = t.mem || null;
+    if (t.phase !== 'mem-done') {
+      try { mem = memoryKeep.migrateMemory(t.srcUid, t.dstUid); }
+      catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
+      if (switchTask) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
+    }
+    try { sessionKeep.historyAppend({ from: t.srcUid, fromNickname: nameOf(t.srcUid), to: t.dstUid, toNickname: nameOf(t.dstUid), copied: (keep && keep.copied) || 0, skipped: (keep && keep.skipped) || 0, failed: (keep && keep.failed) || 0, reason: (keep && keep.reason) || null, trigger: 'switch-recovered' }); } catch (_) {}
+    if (switchTask) {
+      switchTask.status = 'done';
+      switchTask.result = { ok: true, changed: true, uid: t.dstUid, nickname: nameOf(t.dstUid), keep: keep || t.keep || { copied: 0, skipped: 0, failed: 0 }, mem: mem || t.mem || undefined, effect: 'recovered', note: 'daemon 中途重启：会话与记忆已在后台自动补同步', previous: t.previous || null };
+      switchTaskPersist();
+    }
+    log('switch', '中断切换补同步完成');
+  })();
+})();
+
 // ---- CDP 面板通道（必须在 HTTP API 监听就绪后启动，避免面板注入时 fetch 撞上未监听端口） ----
 const cdp = new CdpChannel({ port: CDP_PORT, onBackup: scheduleBackup });
+
+// ---- 启动引导（boot-client.js，原版 launcher 冷启动语义）----
+// daemon 就绪时客户端可能没开 CDP（双击图标正常启动/尚未启动）——原版 launcher 会在此场景
+// 自动 quit 并带参重启客户端；Lite 无 launcher 层，此职责由 daemon 承担（WD_BOOT_CLIENT=0 跳过）。
+let bootClientState = null;
 
 // ---- HTTP API ----
 const handlers = {
@@ -166,6 +282,7 @@ const handlers = {
       version: VERSION,
       now: Date.now(),
       cdp: { connected: cdp.connected, injected: cdp.injected, port: CDP_PORT, target: cdp.targetUrl.slice(0, 80) },
+      client: bootClientState ? { action: bootClientState.action, at: bootClientState.at, error: bootClientState.error || undefined } : null,
       current: current ? { uid: current.uid, nickname: current.nickname } : null,
       accounts: pool.listAccounts().length,
     };
@@ -187,6 +304,8 @@ const handlers = {
       return {
         ...a,
         checkedIn: !!(st && st.ok),
+        checkinStatus: (st && st.status) || (st && st.ok ? 'LEGACY' : null),
+        checkinVerified: !!(st && st.verified),
         checkinReward: st && st.reward != null ? st.reward : null,
         health: healthStatus,
         credits,
@@ -208,6 +327,9 @@ const handlers = {
   },
   async backup() { return pool.backupCurrent('api'); },
   switch(id) { return switchAccountFlow(id); },
+  switchStart,
+  switchPoll,
+  switchRunning() { return !!(switchTask && switchTask.status === 'running'); },
 
   async checkin(id) {
     const ids = id ? [id] : pool.listAccounts().filter((a) => a.enabled && !a.missing).map((a) => a.uid);
@@ -250,7 +372,7 @@ const handlers = {
     };
   },
   flags(id, patch) { return pool.setAccountFlags(id, patch); },
-  deleteAccount(id) { return pool.deleteAccount(id); },
+  deleteAccount(id, opts) { return pool.deleteAccount(id, { toTrash: !(opts && opts.permanent === true) }); },
   accountNote(id, note) { return pool.setAccountFlags(id, { note }); },
   async inject() { return cdp.inject('api'); },
 
@@ -319,9 +441,24 @@ const handlers = {
   // ---- 配置（设置 Tab 数据面；白名单键） ----
   configGet() { return { ok: true, config: scheduler.loadConfig() }; },
   configSet(patch) {
-    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs'];
+    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs',
+      'selectStrategy', 'creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin', 'scheduleTimes', 'excludeUids', 'activeGroup', 'autoGrowthPlus', 'autoNightOwl', 'campaignCodes'];
     const p = {};
     for (const k of allowed) if (patch && k in patch) p[k] = patch[k];
+    for (const k of ['scheduleTimes', 'excludeUids', 'campaignCodes']) {
+      if (k in p) p[k] = (Array.isArray(p[k]) ? p[k] : []).map(String).slice(0, 50)
+        .filter((x) => (k === 'scheduleTimes' ? /^\d{1,2}:\d{2}$/.test(x) : /^[A-Za-z0-9_.-]{1,128}$/.test(x)));
+    }
+    if ('selectStrategy' in p && !poolSelect.STRATEGIES.has(p.selectStrategy)) delete p.selectStrategy;
+    if ('activeGroup' in p) {
+      const r = groups.setActive(p.activeGroup);
+      if (r.ok === false) return r;
+      delete p.activeGroup; // groups.setActive 已同步写入 config.json
+    }
+    for (const k of ['creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin']) {
+      if (k in p) p[k] = Math.max(0, Math.min(100000, Number(p[k]) || 0));
+    }
+    for (const k of ['autoGrowthPlus', 'autoNightOwl']) if (k in p) p[k] = p[k] === true;
     return { ok: true, config: scheduler.saveConfig(p) };
   },
 
@@ -374,7 +511,7 @@ const handlers = {
     if (!fromUid || String(fromUid) === current.uid) return { ok: false, error: '源账号无效（不能是当前账号）' };
     const limit = scheduler.loadConfig().keepLimit || 50;
     const srcName = (pool.listAccounts().find((a) => a.uid === fromUid) || {}).nickname || String(fromUid).slice(0, 8);
-    const r = sessionKeep.preserveSessions(String(fromUid), current.uid, limit);
+    const r = await sessionKeep.preserveSessions(String(fromUid), current.uid, limit);
     try {
       sessionKeep.historyAppend({ from: String(fromUid), fromNickname: srcName, to: current.uid, toNickname: current.nickname, copied: r.copied || 0, skipped: r.skipped || 0, failed: r.failed || 0, reason: r.reason || null, trigger: 'manual' });
     } catch (_) {}
@@ -529,20 +666,86 @@ const handlers = {
     // 用系统默认浏览器打开状态页（不在客户端内开窗）
     openExternal(`http://127.0.0.1:${PORT}/console`);
   },
+
+  // ---- 自检与待办概览 ----
+  doctorRun(patch) { return doctor.run({ network: !!(patch && patch.network === true), cdp }); },
+  async doctorExport(patch) { return doctor.exportBundle({ network: !!(patch && patch.network === true), cdp }); },
+  todo() { return doctor.todo(); },
+
+  // ---- 账号分组 / 回收站 / 配置包 ----
+  groupsList() { return groups.list(); },
+  groupsCreate(patch) { return groups.create(patch || {}); },
+  groupsUpdate(patch) { const j = patch || {}; return groups.update(String(j.id || ''), j); },
+  groupsRemove(patch) { return groups.remove(String((patch || {}).id || '')); },
+  groupsActive(patch) { return groups.setActive(String((patch || {}).id || '')); },
+  groupsSetAccount(patch) { const j = patch || {}; return groups.setAccountGroup(String(j.id || ''), j.group); },
+  trashList(patch) { return trash.list({ kind: (patch || {}).kind }); },
+  trashRestore(patch) { return trash.restore(String((patch || {}).id || '')); },
+  trashPurge(patch) { return trash.purge(String((patch || {}).id || '')); },
+  trashEmpty(patch) { return trash.empty({ olderThanDays: Number((patch || {}).olderThanDays) || 30 }); },
+  configPackExport() { return configPack.exportPack(); },
+  configPackImport(patch) { const j = patch || {}; return configPack.importPack(j.pack, { confirm: j.confirm === true }); },
+
+  // ---- 选号与调度策略 ----
+  selectStatus() { return poolSelect.status(); },
+  selectPick(patch) {
+    const j = patch || {};
+    return poolSelect.pick(pool.listAccounts(), { dryRun: j.dryRun !== false, group: j.group, currentUid: j.currentUid });
+  },
+  selectCooldown(patch) { const j = patch || {}; return poolSelect.markCooldown(String(j.id || ''), Number(j.sec), j.reason); },
+  selectClear(patch) { return poolSelect.clearCooldown(String((patch || {}).id || '')); },
+  selectPause(patch) { const j = patch || {}; return poolSelect.setPaused(String(j.id || ''), j.paused === true); },
+
+  // ---- 服务端回读确认 ----
+  async verifyCheckin(id) {
+    if (!id) return { ok: false, error: '缺少账号' };
+    return verify.verifyCheckinAfterClaim(String(id));
+  },
+
+  // ---- 会话增量同步 / 分歧检测 / 关联组 ----
+  sessionLinks() { return sessionSync.links(); },
+  async sessionCompare(rootId) { return sessionSync.compareGroup(String(rootId || '')); },
+  async sessionSync(patch) {
+    const j = patch || {};
+    return sessionSync.syncIncremental({
+      fromUid: j.fromUid, toUid: j.toUid, sessionId: j.sessionId,
+      dryRun: j.dryRun !== false, confirm: j.confirm === true,
+    });
+  },
+  sessionLinksCleanup(patch) { const j = patch || {}; return sessionSync.cleanupLinks({ dryRun: j.dryRun !== false, confirm: j.confirm === true }); },
+
+  // ---- 成长覆盖补缺 ----
+  async growthPlus(patch) {
+    const j = patch || {};
+    if (!j.id) return { ok: false, error: '缺少账号' };
+    return growthPlus.sweepAll(String(j.id), { campaignCodes: scheduler.loadConfig().campaignCodes || [] });
+  },
+  async growthActivity(patch) {
+    const id = String((patch || {}).id || '');
+    return id ? growthPlus.reportActivity(id) : { ok: false, error: '缺少账号' };
+  },
+  async growthNightOwl(patch) {
+    const id = String((patch || {}).id || '');
+    return id ? growthPlus.nightOwl(id, { force: (patch || {}).force === true }) : { ok: false, error: '缺少账号' };
+  },
 };
 
-// 用参数数组打开外部链接（不经 shell 拼接；Windows 走 rundll32 避免 cmd 解析）
-function openExternal(u) {
-  const { execFile } = require('node:child_process');
-  const url = String(u);
-  if (process.platform === 'darwin') execFile('open', [url], () => {});
-  else if (process.platform === 'win32') execFile('rundll32.exe', ['url.dll,FileProtocolHandler', url], () => {});
-  else execFile('xdg-open', [url], () => {});
-}
+// 用参数数组打开外部链接（不经 shell 拼接；跨平台实现见 platform-paths.js）
+const { openExternal } = require('./platform-paths.js');
 
 const server = createServer({ port: PORT, token: TOKEN, handlers });
 server.listen({ host: '127.0.0.1', port: PORT }, () => {
   log('boot', `API 就绪：http://127.0.0.1:${PORT}/api/status（/console 状态页可用）`);
+  // 启动引导与 cdp.start() 并行：引导重启客户端后，cdp 3s 轮询自然连上注入
+  bootEnsureClient({ cdpPort: CDP_PORT, appBin: process.env.WD_APP_BIN, log: (m) => log('boot', m) })
+    .then((r) => {
+      bootClientState = { ...r, at: Date.now() };
+      log('boot', `启动引导: ${r.action}${r.error ? '（' + r.error + '）' : ''}`);
+    })
+    .catch((e) => {
+      bootClientState = { action: 'failed', error: e.message, at: Date.now() };
+      log('boot', `启动引导异常: ${e.message}`);
+    });
   cdp.start();
 });
 server.on('error', (e) => { log('boot', `端口监听失败: ${e.message}`); process.exit(1); });

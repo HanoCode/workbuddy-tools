@@ -9,6 +9,7 @@ const { DATA_DIR, log, nowStr } = require('./core.js');
 
 // 扩展路由表：[方法, 路径, handler 名, 可选参数提取键]
 const EXT_ROUTES = [
+  ['POST', '/api/switch/poll', 'switchPoll'],
   ['GET', '/api/capabilities', 'capabilities'],
   ['GET', '/api/token/keepalive', 'tokenKeepaliveStatus'],
   ['POST', '/api/token/keepalive/run', 'tokenKeepaliveRun'],
@@ -50,6 +51,34 @@ const EXT_ROUTES = [
   ['POST', '/api/persona/config', 'personaConfig'],
   ['POST', '/api/persona/capture', 'personaCapture', 'id'],
   ['POST', '/api/persona/restore', 'personaRestore', 'id'],
+  ['POST', '/api/doctor', 'doctorRun'],
+  ['POST', '/api/doctor/export', 'doctorExport'],
+  ['GET', '/api/todo', 'todo'],
+  ['GET', '/api/groups', 'groupsList'],
+  ['POST', '/api/groups/create', 'groupsCreate'],
+  ['POST', '/api/groups/update', 'groupsUpdate'],
+  ['POST', '/api/groups/remove', 'groupsRemove'],
+  ['POST', '/api/groups/active', 'groupsActive'],
+  ['POST', '/api/groups/account', 'groupsSetAccount'],
+  ['GET', '/api/trash', 'trashList'],
+  ['POST', '/api/trash/restore', 'trashRestore'],
+  ['POST', '/api/trash/purge', 'trashPurge'],
+  ['POST', '/api/trash/empty', 'trashEmpty'],
+  ['GET', '/api/config-pack/export', 'configPackExport'],
+  ['POST', '/api/config-pack/import', 'configPackImport'],
+  ['GET', '/api/select', 'selectStatus'],
+  ['POST', '/api/select/pick', 'selectPick'],
+  ['POST', '/api/select/cooldown', 'selectCooldown'],
+  ['POST', '/api/select/clear', 'selectClear'],
+  ['POST', '/api/select/pause', 'selectPause'],
+  ['GET', '/api/verify/checkin', 'verifyCheckin', 'id'],
+  ['GET', '/api/session/links', 'sessionLinks'],
+  ['GET', '/api/session/compare', 'sessionCompare', 'rootId'],
+  ['POST', '/api/session/sync', 'sessionSync'],
+  ['POST', '/api/session/links/cleanup', 'sessionLinksCleanup'],
+  ['POST', '/api/growth/plus', 'growthPlus'],
+  ['POST', '/api/growth/activity', 'growthActivity'],
+  ['POST', '/api/growth/nightowl', 'growthNightOwl'],
 ];
 
 const ORIGIN_RE = /^(file:|null$)|^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$|(\.|^)(workbuddy|codebuddy)\.(cn|ai)$/i;
@@ -84,7 +113,8 @@ function createServer({ port, token, handlers }) {
     try {
       if (req.method === 'GET' && p === '/api/status') return json(200, await handlers.status());
       // 轻量存活探针（watchdog 使用；无敏感信息）；与业务接口 /api/health?id= 区分
-      if (req.method === 'GET' && p === '/api/ping') return json(200, { ok: true, pid: process.pid, uptime: Math.round(process.uptime()) });
+      // switchRunning：切换事务进行中（watchdog 见此标记则放宽强杀阈值，避免误杀切换中的 daemon）
+      if (req.method === 'GET' && p === '/api/ping') return json(200, { ok: true, pid: process.pid, uptime: Math.round(process.uptime()), switchRunning: !!(handlers.switchRunning && handlers.switchRunning()) });
       // 控制台只读汇总（公开、不含任何凭据；操作类端点仍需 token）
       if (req.method === 'GET' && p === '/api/summary') return json(200, await handlers.summary());
       if (req.method === 'GET' && p === '/api/accounts') return json(200, { ok: true, ...(await handlers.accounts()) });
@@ -93,7 +123,7 @@ function createServer({ port, token, handlers }) {
         const body = await readBody(req, 64 * 1024);
         let id = ''; try { id = String(JSON.parse(body).id || ''); } catch (_) {}
         if (!id) return json(400, { ok: false, error: '缺少账号 id' });
-        const r = await handlers.switch(id);
+        const r = await handlers.switchStart(id);
         return json(r.ok ? 200 : 400, r);
       }
       if (req.method === 'POST' && p === '/api/inject') { const r = await handlers.inject(); return json(200, { ok: !!r }); }
@@ -114,9 +144,10 @@ function createServer({ port, token, handlers }) {
       if (req.method === 'GET' && p === '/api/checkin/status') return json(200, await handlers.checkinStatus());
       if (req.method === 'POST' && p === '/api/accounts/delete') {
         const body = await readBody(req, 4096);
-        let id = ''; try { id = String(JSON.parse(body || '{}').id || ''); } catch (_) {}
+        let id = '', permanent = false;
+        try { const j = JSON.parse(body || '{}'); id = String(j.id || ''); permanent = j.permanent === true; } catch (_) {}
         if (!id) return json(400, { ok: false, error: '缺少账号 id' });
-        return json(200, handlers.deleteAccount(id));
+        return json(200, handlers.deleteAccount(id, { permanent }));
       }
       if (req.method === 'POST' && p === '/api/accounts/note') {
         const body = await readBody(req, 4096);
@@ -331,7 +362,7 @@ function serveConsole(res) {
     'Referrer-Policy': 'no-referrer',
   });
   res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WorkDaddy Lite · 控制台</title><style>
+<title>WorkBuddy Tools · 控制台</title><style>
 :root{--bg:#f5f5f7;--card:#fff;--tx:#1d1d1f;--t2:#6e6e73;--t3:#a1a1a6;--ln:rgba(0,0,0,.08);--ac:#0066cc;--ok:#248a3d;--okbg:rgba(52,199,89,.14);--er:#d70015;--erbg:rgba(255,59,48,.10);--coin:#d19a00}
 @media (prefers-color-scheme: dark){:root{--bg:#161617;--card:#232325;--tx:#f2f2f7;--t2:#a1a1a6;--t3:#78787c;--ln:rgba(255,255,255,.1);--ac:#3f9eff;--ok:#30d158;--okbg:rgba(48,209,88,.16);--er:#ff6961;--erbg:rgba(255,69,58,.14)}.coin{color:#ffd60a}}
 *{box-sizing:border-box}body{font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--tx);margin:0;padding:32px 20px 60px}
@@ -362,7 +393,7 @@ input{width:280px}
 .hint{color:var(--t3);font-size:12px;margin-top:14px}.hist{color:var(--t2);font-size:12.5px;padding:3px 0}
 .err{color:var(--er)}.lock{background:var(--card);border:1px dashed var(--ln);border-radius:14px;padding:18px}
 </style></head><body><div class="wrap">
-<h1>WorkDaddy <span>Lite</span> 控制台</h1>
+<h1>WorkBuddy <span>Tools</span> 控制台</h1>
 <div class="sub" id="sub">加载中…</div>
 <div class="tabs" id="tabs"></div>
 <div id="page"></div>

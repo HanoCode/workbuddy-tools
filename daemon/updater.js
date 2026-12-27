@@ -2,7 +2,7 @@
 // updater.js —— 静默自动更新参考实现（清单校验 + SHA-256 + 暂存 + journal 回滚）。
 // 流程：check（拉清单）→ download（下载归档，SHA-256 必须匹配）→ 解包暂存（防路径穿越）→ apply（备份旧文件 + 落 journal + 覆盖）→ 重启 daemon → 启动时 finalize 确认新版本；失败可 rollback。
 // 清单格式（HTTPS JSON）：
-//   { "version":"0.2.0", "url":"https://.../workdaddy-lite-0.2.0.tar.gz", "sha256":"<64hex>", "notes":"...", "files":["daemon","panel","scripts","sbin","package.json"] }
+//   { "version":"0.2.0", "url":"https://.../workbuddy-tools-0.2.0.tar.gz", "sha256":"<64hex>", "notes":"...", "files":["daemon","panel","scripts","sbin","package.json"] }
 // 安全边界：仅 https（回环地址允许 http 便于本地测试）；无 sha256 拒绝；拒绝绝对路径/.. 条目；默认关闭（autoUpdate=false）。
 // 增强：清单/下载必须与 feed 同源（同主机）；配置 ed25519 公钥(pubkey)后清单必须携带 sig 验签；apply 前对暂存 JS 做 node --check 预检。
 // 生效条件：更新的是代码文件，需重启 daemon（scripts/stop.sh + 重新启动）；运行中进程内存代码不会被热替换。

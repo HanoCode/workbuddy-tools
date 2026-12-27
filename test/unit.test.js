@@ -279,4 +279,191 @@ test('限时免费额度：活动目录解析、百分比换算、重置时间�
   } finally { adapter.officialJson = orig; }
 });
 
+test('会话保留：全量复制（limit=0）与血缘幂等', async () => {
+  const { DatabaseSync } = require('node:sqlite');
+  const keep = require('../daemon/session-keep.js');
+  const db = new DatabaseSync(path.join(process.env.WD_WB_ROOT, 'workbuddy.db'));
+  db.exec(`CREATE TABLE IF NOT EXISTS sessions (
+    id TEXT PRIMARY KEY, user_id TEXT, title TEXT,
+    created_at INTEGER, updated_at INTEGER, last_activity_at INTEGER,
+    deleted_at INTEGER, is_background_automation INTEGER,
+    agent_dirty INTEGER, agent_dirty_at INTEGER, agent_last_synced INTEGER, verified_at INTEGER
+  )`);
+  const dir = path.join(process.env.WD_WB_ROOT, 'projects', 'keep-p');
+  fs.mkdirSync(dir, { recursive: true });
+  const N = 55; // 超过默认 50 条上限，验证全量模式
+  for (let i = 0; i < N; i++) {
+    const sid = 'keep-src-' + i;
+    db.prepare(`INSERT INTO sessions (id,user_id,title,created_at,updated_at,last_activity_at,deleted_at,is_background_automation,agent_dirty)
+      VALUES (?,?,?,?,?,?,NULL,0,0)`).run(sid, 'u-src', 't' + i, 1000 + i, 1000 + i, 1000 + i);
+    fs.writeFileSync(path.join(dir, sid + '.jsonl'), JSON.stringify({ type: 'message', sessionId: sid, content: 'hi ' + i }) + '\n');
+  }
+  db.close();
+  const r1 = await keep.preserveSessions('u-src', 'u-dst', 0);
+  assert.strictEqual(r1.copied, N);
+  assert.strictEqual(r1.failed, 0);
+  const r2 = await keep.preserveSessions('u-src', 'u-dst', 0);
+  assert.strictEqual(r2.copied, 0, '血缘幂等：重复同步不再复制');
+  assert.strictEqual(r2.skipped, N);
+});
+
+test('记忆迁移：并入、幂等、源更新刷新、链式剥离', () => {
+  const mk = require('../daemon/memory-keep.js');
+  const memDir = path.join(process.env.WD_WB_ROOT, 'memory');
+  fs.mkdirSync(memDir, { recursive: true });
+  const uA = 'mem-a', uB = 'mem-b', uC = 'mem-c';
+  const write = (uid, body, ver) => fs.writeFileSync(mk.memPath(uid),
+    `# User Memory Profile\n> Last updated: 2026-01-01T00:00:00Z\n> Version: ${ver}\n\n## Memory Block\n${body}\n\n---\n\n` +
+    `<!-- RAW_JSON_START\n${JSON.stringify({ uid, memoryBlock: body, updatedAt: '2026-01-01T00:00:00Z' }, null, 2)}\nRAW_JSON_END -->\n`);
+
+  write(uA, 'A 的记忆内容', 1);
+  write(uB, 'B 自己的记忆', 3);
+  const r1 = mk.migrateMemory(uA, uB);
+  assert.strictEqual(r1.migrated, 1);
+  const after1 = fs.readFileSync(mk.memPath(uB), 'utf8');
+  assert.ok(after1.includes('A 的记忆内容'), '源记忆已并入');
+  assert.ok(after1.includes('B 自己的记忆'), '目标自身记忆保留');
+  assert.ok(after1.includes('wdmem:start src=' + uA), '标记块存在');
+  assert.ok(after1.includes('RAW_JSON_END'), 'RAW_JSON 尾部保留');
+
+  const r2 = mk.migrateMemory(uA, uB);
+  assert.strictEqual(r2.migrated, 0);
+  assert.strictEqual(r2.reason, 'already-synced', '幂等：哈希一致跳过');
+
+  write(uA, 'A 的记忆内容 v2', 2);
+  const r3 = mk.migrateMemory(uA, uB);
+  assert.strictEqual(r3.migrated, 1);
+  assert.strictEqual(r3.updated, true, '源更新 → 原位刷新');
+  const after3 = fs.readFileSync(mk.memPath(uB), 'utf8');
+  assert.strictEqual(after3.split('A 的记忆内容 v2').length - 1, 2, '刷新：正文+RAW_JSON 镜像各一份，不重复追加');
+  assert.ok(!after3.includes('A 的记忆内容\n'), '旧版内容已被原位替换');
+
+  const r4 = mk.migrateMemory(uB, uC);
+  assert.strictEqual(r4.migrated, 1);
+  const cRaw = fs.readFileSync(mk.memPath(uC), 'utf8');
+  assert.ok(cRaw.includes('B 自己的记忆'), 'C 拿到 B 自身记忆');
+  assert.ok(cRaw.includes('wdmem:start src=' + uB), 'C 有 B 的标记块');
+  assert.ok(!cRaw.includes('A 的记忆内容'), '链式迁移剥离源里的旧标记块，不携带 A 的内容');
+
+  assert.strictEqual(mk.migrateMemory(uA, uA).reason, 'same-account');
+  assert.strictEqual(mk.migrateMemory('mem-none', uA).reason, 'source-empty');
+  // JSON 注入安全：记忆内容里含 $& 等替换模式串不得破坏重组
+  write(uA, '包含 $& 特殊串的记忆', 4);
+  const r5 = mk.migrateMemory(uA, uB);
+  assert.strictEqual(r5.migrated, 1);
+  const after5 = fs.readFileSync(mk.memPath(uB), 'utf8');
+  assert.ok(after5.includes('包含 $& 特殊串的记忆'), '替换特殊字符不被解释');
+});
+
 test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {} });
+
+// ---- 启动引导（boot-client.js，原版 launcher 冷启动语义） ----
+const bootClient = require('../daemon/boot-client.js');
+
+test('boot-client: decideBootAction 三分支决策', () => {
+  assert.strictEqual(bootClient.decideBootAction({ cdpUp: true, running: true, hasCdpArg: false }), 'cdp-ready');
+  assert.strictEqual(bootClient.decideBootAction({ cdpUp: true, running: false, hasCdpArg: false }), 'cdp-ready');
+  assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: false, hasCdpArg: false }), 'launch');
+  assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: true, hasCdpArg: true }), 'waiting');
+  assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: true, hasCdpArg: false }), 'relaunch');
+});
+
+const BOOT_BASE = { cdpPort: 9222, platform: 'darwin', bin: '/x/WorkBuddy.app/Contents/MacOS/Electron', sleep: async () => {} };
+
+test('boot-client: bootEnsureClient 编排（全分支，依赖注入）', async () => {
+  // CDP 已就绪 → 不识别进程、不重启
+  let r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => true,
+    inspect: async () => { throw new Error('不应识别进程'); },
+    restart: async () => { throw new Error('不应重启'); },
+  });
+  assert.strictEqual(r.action, 'cdp-ready');
+
+  let restarts = 0;
+  const countRestart = async () => { restarts++; };
+
+  // 未运行 → 直接带参拉起
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => false,
+    inspect: async () => ({ running: false, hasCdpArg: false }),
+    restart: countRestart,
+  });
+  assert.strictEqual(r.action, 'launched');
+  assert.strictEqual(restarts, 1);
+
+  // 在运行但无调试参数 → 宽限后自动重启为调试模式（原版 launcher 语义）
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => false,
+    inspect: async () => ({ running: true, hasCdpArg: false }),
+    restart: countRestart,
+  });
+  assert.strictEqual(r.action, 'relaunched');
+  assert.strictEqual(restarts, 2);
+
+  // 在运行且已带调试参数（冷启动中 / env-only 启动）→ 宽限复查后仍等待，不重启
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => false,
+    inspect: async () => ({ running: true, hasCdpArg: true }),
+    restart: countRestart,
+  });
+  assert.strictEqual(r.action, 'waiting');
+  assert.strictEqual(restarts, 2, '带参启动中的客户端不应被杀');
+
+  // 宽限期间 CDP 上线（env-only 启动场景）→ cdp-ready，不重启
+  let probes = 0;
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => (++probes >= 7), // 首轮窗口 6 次全空，宽限后第 7 次就绪
+    inspect: async () => ({ running: true, hasCdpArg: false }),
+    restart: countRestart,
+  });
+  assert.strictEqual(r.action, 'cdp-ready');
+  assert.strictEqual(restarts, 2);
+
+  // 重启失败 → failed 且带错误信息（不抛出，daemon boot 不受影响）
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => false,
+    inspect: async () => ({ running: true, hasCdpArg: false }),
+    restart: async () => { throw new Error('CDP 30s 未就绪'); },
+  });
+  assert.strictEqual(r.action, 'failed');
+  assert.ok(/CDP 30s/.test(r.error));
+
+  // WD_BOOT_CLIENT 开关关闭 → 跳过（不探测进程、不重启）
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE, enabled: 'off',
+    probe: async () => false,
+    inspect: async () => { throw new Error('不应识别进程'); },
+    restart: async () => { throw new Error('不应重启'); },
+  });
+  assert.strictEqual(r.action, 'skipped');
+
+  // Windows 已支持引导：未运行 → 拉起（跨平台路径落地）
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE, platform: 'win32',
+    probe: async () => false,
+    inspect: async () => ({ running: false, hasCdpArg: false }),
+    restart: countRestart,
+  });
+  assert.strictEqual(r.action, 'launched');
+  assert.strictEqual(restarts, 3);
+
+  // 未知平台 → 不支持
+  r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE, platform: 'freebsd',
+    probe: async () => false,
+    inspect: async () => { throw new Error('不应识别进程'); },
+    restart: async () => { throw new Error('不应重启'); },
+  });
+  assert.strictEqual(r.action, 'unsupported');
+});
+
+test('boot-client: inspectClientProcess 对不存在路径返回未运行', async () => {
+  const st = await bootClient.inspectClientProcess('/nonexistent-wd-test/Electron');
+  assert.deepStrictEqual(st, { running: false, hasCdpArg: false });
+});

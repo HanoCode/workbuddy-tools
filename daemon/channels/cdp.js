@@ -203,9 +203,12 @@ class CdpChannel {
     this.log('已导航至账号快照（切号免重启生效）');
   }
 
-  // 校验 webapp 实际使用的账号身份：刷新页面并捕获 Authorization JWT 的 uid。
-  // 返回 true = 与期望 uid 一致。
-  async verifyWebappUid(expectedUid) {
+  // 校验 webapp 实际使用的账号身份：捕获 Authorization JWT 的 uid。返回 true = 与期望 uid 一致。
+  // opts.trigger：先挂监听再触发加载（导航路径必须如此——accountSnapshot 参数会被 SPA 在启动后剥掉，
+  // 二次 reload 会丢失快照退回旧身份，导致「导航→校验必失败→再多一次重启」）。
+  // opts.reload：无 trigger 时主动刷新一次（重启兜底路径用）。opts.budgetMs：等待窗口（默认 30s）。
+  async captureWebappUid(expectedUid, opts = {}) {
+    const budgetMs = Number(opts.budgetMs) > 0 ? Number(opts.budgetMs) : 30000;
     if (!this.connected) return false;
     try { await this.send('Network.enable'); } catch (_) {}
     const seen = new Set();
@@ -227,16 +230,25 @@ class CdpChannel {
     };
     this.ws.addEventListener('message', onMsg);
     try {
-      await this.send('Page.reload', { ignoreCache: false });
-      // 等待页面加载并发出认证请求（最多 30s——冷启动约 12-15s，出现期望 uid 即成功）
-      for (let i = 0; i < 40; i++) {
-        await sleep(750);
+      if (opts.trigger) await opts.trigger();
+      else if (opts.reload) await this.send('Page.reload', { ignoreCache: false });
+      // 等待页面发出认证请求（冷启动约 12-15s；出现期望 uid 即成功）
+      const deadline = Date.now() + budgetMs;
+      while (Date.now() < deadline) {
+        await sleep(500);
         if (seen.has(expectedUid)) return true;
       }
       return false; // 有请求但 uid 不匹配 → 身份未切换
     } finally {
-      this.ws.removeEventListener('message', onMsg);
+      try { this.ws.removeEventListener('message', onMsg); } catch (_) {}
+      // Network.enable 必须关掉：否则网络事件永久流经主 WS，每条消息都白付一次同步 JSON.parse
+      try { await this.send('Network.disable'); } catch (_) {}
     }
+  }
+
+  // 兼容旧签名：刷新页面并捕获 JWT uid
+  async verifyWebappUid(expectedUid) {
+    return this.captureWebappUid(expectedUid, { reload: true });
   }
 
   // 强制重连（客户端重启后旧 WS 已死，状态需清零并重新探测连接 + 注入）

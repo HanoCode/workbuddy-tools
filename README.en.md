@@ -1,0 +1,151 @@
+# WorkBuddy Tools
+
+> Turn multi-account upkeep from endless clicking into one floating panel backed by one local service.
+> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.3.0 | AGPL-3.0
+
+[简体中文](./README.md) · [LICENSE](./LICENSE) · [Full Console](http://127.0.0.1:47832/console)
+
+![WorkBuddy Tools accounts panel](./docs/assets/panel-accounts.png)
+
+*Live panel screenshot: 8 tabs, account pool, credits, free-quota remaining and reset countdown at a glance.*
+
+---
+
+## 1. Why this exists
+
+Managing several WorkBuddy accounts means repetitive friction: checking in one by one, losing chat history and long-term memory on account switch, missing expiring credits, opening official pages just to see remaining free quota, hand-editing `models.json` for external models.
+
+WorkBuddy Tools takes a deliberately narrow path: **it never modifies official client files, never clicks the UI on your behalf, and never provides bulk registration**. A floating panel is injected into the WorkBuddy window; all data, scheduling and credential handling live in a local daemon. The panel is the view; the daemon is the engine.
+
+| Boundary | Detail |
+|---|---|
+| CDP injection | UI only; no page scraping, no input automation, no clicks on official buttons |
+| Data plane | Loopback HTTP `127.0.0.1:47832` with a local token |
+| Credentials | Byte-for-byte backups of official login files (0600); **tokens are never returned by the API** |
+| Ownership | Everything stays on your machine; encrypted export / import supported |
+
+---
+
+## 2. Architecture: the panel looks, the daemon works
+
+![WorkBuddy Tools architecture](./docs/assets/architecture.png)
+
+- `channels/cdp.js`: debug-port probe, panel injection / re-injection, mount self-healing; hides the official dev-mode performance overlay via CSS only.
+- `platform-paths.js`: single source of truth for macOS / Windows / Linux paths.
+- `adapter.js`: centralized official endpoints (primary + fallback prefix) and capability matrix `GET /api/capabilities`.
+- `verify.js`: never trusts a bare HTTP 200 — check-in, claim, redeem and activity are confirmed by reading back server state (`CLAIMED / ALREADY / PENDING / UNVERIFIED …`).
+- `pool-select.js`: weighted selection, credit floor, cooldowns / circuit breaking, group filtering, multi-slot schedules with jitter.
+- `scheduler.js`: always-on schedule — token keepalive, activity keepalive, check-in, health inspection, reward sweep, auto switch.
+- `session-keep.js` / `session-fork.js` / `session-sync.js` / `session-maint.js`: session continuity, anchor-based forking, incremental sync and copy repair.
+- `usage.js` / `free-quota.js`: token & credit usage statistics, read-only free-quota queries and reset-time normalization.
+- `doctor.js` / `groups.js` / `trash.js` / `config-pack.js`: redacted self-check, groups, recycle bin and credential-free config packs.
+- `panel/panel.js`: Apple HIG style injected panel with 8 tabs.
+
+---
+
+## 3. Account switch: 6 steps behind one click
+
+![Account switch flow](./docs/assets/switch-flow.png)
+
+Switching is not "overwrite one file": back up current credentials → write target credentials → `accountSnapshot` navigation (no restart needed) → full copy of source sessions (JSONL rebinding + SQLite transaction + lineage idempotency) → merge agent long-term memory (in-place marker refresh, chain carry-over protection) → JWT identity verification with automatic restart on mismatch.
+
+The switch runs as an asynchronous daemon task, so navigation or a client restart cannot break it. The task is persisted in `switch-task.json`; if the daemon dies mid-way, restart automatically resumes session continuity and memory migration.
+
+---
+
+## 4. Inside the panel
+
+### Accounts · pick the right account at a glance
+
+Each card shows credits and expiry, health state, check-in badge, plus a **free-quota remaining tag and reset countdown tag** (e.g. `Free 10%`, `Reset 22h13m`). Hover for per-model remaining percentages and exact absolute reset times. The active account is the only solid-accent badge; abnormal states surface first.
+
+### Models · free quota and external providers
+
+![Free-quota card](./docs/assets/panel-models.png)
+
+The top card reads official promotion info and per-account free-quota percentages (read-only: no quota consumed, no model switching), with lowest remaining, reset countdown and exact reset time. Below it, custom "provider → models" definitions sync to official `models.json`, with CC Switch / Magpie import and per-model testing; API responses never include secret keys.
+
+### Other six tabs
+
+| Tab | Highlights |
+|---|---|
+| Sessions | Per-account session counts, lineage map, manual sync, anchor-based forking, test-copy cleanup |
+| Automation | Auto check-in toggle / run now / sweep details / cadence |
+| Growth | Streaks, makeup cards, task claims, tier redemption, reward sweep |
+| Usage | 7/30/90-day token & credit stats (by model / by account), credit sync |
+| System | Capability matrix, token/activity keepalive, rate limits, sleep prevention, autostart, updates, doctor self-check, groups / trash / config pack |
+| Settings | Scheduling & safety switches, instance management, client restart and panel re-injection |
+
+CLI included: `npm run cli -- status|accounts|credits|limits|checkin|sweep|switch|doctor|todo|groups|trash|config|pack` (with `--json`).
+
+---
+
+## 5. Quick start (macOS, Node ≥ 22)
+
+```bash
+bash scripts/relaunch-with-cdp.sh                 # start daemon + inject panel
+PROFILE=ai bash scripts/relaunch-with-cdp.sh      # WorkBuddy AI instance
+bash scripts/stop.sh                              # stop daemon and relaunch client in normal mode
+
+sbin/dev.sh        # development mode (--watch auto restart)
+sbin/watchdog.sh start|stop|status  # watchdog: exponential-backoff restart
+sbin/pack.sh       # package dist/WorkBuddy-Tools-<v>-darwin.zip + SHA-256
+sbin/release.sh    # tag + GitHub Release
+npm test           # offline unit tests (13 suites, synthetic temp data)
+```
+
+Console: `http://127.0.0.1:47832/console`
+Data directory: `~/Library/Application Support/WorkDaddy` (shared with original WorkDaddy; existing backups work without migration).
+
+> Seeing a `CPU / Memory / FPS` overlay? It is the official dev-mode indicator, tied to the same `NODE_ENV=development` switch that keeps the CDP port from being stripped. The daemon hides it with CSS only.
+
+### ⚠️ Client version limitation (verified)
+
+WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches early at startup, so the CDP panel cannot be injected (original WorkDaddy fails on that version too). The daemon data plane is unaffected.
+
+| Client | Version | Panel injection | Notes |
+|---|---|---|---|
+| WorkBuddy CN | 5.14.1 | ❌ stripped | Auto backup, switching and `/console` still work |
+| WorkBuddy AI | 5.11.7 | ✅ working | `PROFILE=ai bash scripts/relaunch-with-cdp.sh` |
+
+---
+
+## 6. Security & live verification
+
+**Security boundaries**: loopback only; no credentials in responses; byte-level backups of official files (0600); no tokens in error logs; destructive operations (copy/directory repair, pruning, update apply/rollback) default to preview or require `confirm:true`; exported config packs contain no login credentials, tokens or model API keys.
+
+**Capabilities that consume real calls should be verified one account at a time** (off by default or manually triggered):
+
+1. `GET /api/capabilities` — confirm `keyring / sqlite / authfiles` are ok.
+2. Token keepalive `POST /api/token/keepalive/run {force:true}` → inspect `GET /api/token/keepalive`.
+3. Activity keepalive `POST /api/growth/keepalive {id, force:true}` → inspect heatmap and rate-limit ledger.
+4. Reward sweep: "Sweep" button on Growth tab; results land in `lastSweepDetail`.
+5. Session fork: `GET /api/session/anchors` → `POST /api/session/fork {id, until:'#n'}`.
+6. Auto-update: `check` → `download` → `apply {confirm:true}`, `rollback` if needed.
+7. Cleanup operations: dryRun first, then `confirm:true`.
+8. Read-back verification: `POST /api/checkin` / `POST /api/growth/sweep` should return `status / verified`.
+9. Selection policy: `GET /api/select` → `POST /api/select/pick {dryRun:true}` → set strategy and groups.
+10. Incremental session sync: `compare` → `POST /api/session/sync {dryRun:true}` before `confirm:true`.
+11. Self-check & todo: `POST /api/doctor`, `GET /api/todo`, CLI `doctor|todo`.
+12. Growth plus: `POST /api/growth/plus` on one account; `autoNightOwl` stays off by default.
+13. Groups / trash / config pack: check `GET /api/config-pack/export` for absence of credentials before import.
+
+## Troubleshooting: "Cannot connect to local service"
+
+```bash
+curl -s http://127.0.0.1:47832/api/ping   # no response means daemon is down
+sbin/watchdog.sh start                     # start watchdog → daemon
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.plist
+```
+
+The panel retries with backoff (2s→20s); once the daemon is back, no page refresh is needed.
+
+## Referral
+
+Sign up and log in to WorkBuddy via the referral link for up to **2000 credits** (official promotion; see the referral page for rules):
+<https://www.workbuddy.cn/events/invite?inviteCode=fntjcqbnstn4>
+
+## License
+
+[AGPL-3.0-or-later](./LICENSE) · Not affiliated with WorkBuddy / CodeBuddy · No bulk registration.
+Design and analysis notes: `temp/REFACTOR_ANALYSIS.md`.

@@ -16,14 +16,14 @@ const STATE_FILE = path.join(DATA_DIR, 'scheduler-state.json');
 const TICK_MS = 15 * 60 * 1000;
 const BOOT_DELAY_MS = 20 * 1000;
 
-function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, autoRewardsSweep: true, autoTokenRefresh: true, tokenRefreshHours: 12, autoKeepalive: false, repairDirs: false, ...readJson(CONFIG_FILE, {}) }; }
+function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, autoRewardsSweep: true, autoTokenRefresh: true, tokenRefreshHours: 12, autoKeepalive: false, repairDirs: false, autoGrowthPlus: true, autoNightOwl: false, campaignCodes: [], ...readJson(CONFIG_FILE, {}) }; }
 function saveConfig(patch) {
   patch = patch || {};
   if (patch.tickMinutes != null) { const t = Math.round(Number(patch.tickMinutes)); if (t >= 3 && t <= 120) patch.tickMinutes = t; else delete patch.tickMinutes; }
   if (patch.keepLimit != null) { const k = Math.round(Number(patch.keepLimit)); if (k >= 1 && k <= 500) patch.keepLimit = k; else delete patch.keepLimit; }
   const next = { ...loadConfig(), ...patch };
   atomicWrite(CONFIG_FILE, JSON.stringify(next, null, 2), 0o600);
-  if (patch.tickMinutes != null && timer) armTimer(next.tickMinutes); // 运行中改节奏 → 立即按新间隔重排
+  if (patch.tickMinutes != null && timer) armTimer(); // 运行中改节奏 → 立即按新间隔重排
   return next;
 }
 function stateRead() { return readJson(STATE_FILE, {}) || {}; }
@@ -55,7 +55,7 @@ async function runOnce(trigger = 'tick') {
       const gate = new Date(now); gate.setHours(parts[0] || 0, parts[1] || 0, 0, 0);
       if (now < gate) return { ok: true, skipped: `未到签到时间 ${cfg.checkinAfter}`, running: false };
     }
-    const accounts = pool.listAccounts().filter((a) => a.enabled && !a.missing);
+    const accounts = require('./pool-select.js').taskAccounts(pool.listAccounts());
     // 令牌主动保活（默认开）：到期前静默刷新，减少"令牌失效 → 重新登录"
     if (cfg.autoTokenRefresh) {
       try { await require('./token-keepalive.js').runOnce({ thresholdHours: cfg.tokenRefreshHours }); } catch (e) { log('scheduler', `令牌保活异常: ${e.message}`); }
@@ -96,13 +96,41 @@ async function runOnce(trigger = 'tick') {
       // 每账号明细（含每步错误）落状态，供面板/控制台展示；关键错误同时写日志，不再静默
       const detail = sweepOut.map((r) => ({
         uid: r.uid, ok: r.ok !== false, accepted: r.accepted || 0, claimed: r.claimed || 0,
-        redeemed: r.redeemed || 0, travel: r.travel || 0, drawn: r.drawn || 0,
+        verifiedClaims: r.verifiedClaims || 0, redeemed: r.redeemed || 0, verifiedRedeems: r.verifiedRedeems || 0,
+        travel: r.travel || 0, drawn: r.drawn || 0,
         errors: r.errors && r.errors.length ? r.errors : (r.error ? [r.error] : []),
       }));
       const bad = detail.filter((d) => !d.ok || d.errors.length);
       const st3 = stateRead(); st3.lastSweepAt = Date.now(); st3.lastSweep = tot; st3.lastSweepDetail = detail; stateSave(st3);
       if (tot.claimed + tot.redeemed + tot.accepted + tot.travel + tot.drawn > 0) log('scheduler', `奖励巡收：接取 ${tot.accepted} · 领取 ${tot.claimed} · 兑换 ${tot.redeemed} · 旅行 ${tot.travel} · 抽奖 ${tot.drawn}`);
       if (bad.length) log('scheduler', `奖励巡收异常（${bad.length}/${detail.length} 账号）：` + bad.slice(0, 3).map((d) => `${String(d.uid).slice(0, 8)}… ${d.errors.join(' | ').slice(0, 120)}`).join('；'));
+    }
+    // 成长补缺（默认开，低消耗）：活动页达标领奖（claimed_at 回读）+ 断签补签
+    if (cfg.autoGrowthPlus !== false) {
+      const gp = require('./growth-plus.js');
+      const details = [];
+      for (const a of accounts) {
+        try { details.push(await gp.sweepAll(a.uid, { campaignCodes: cfg.campaignCodes || [] })); }
+        catch (e) { details.push({ uid: a.uid, ok: false, error: e.message }); }
+        await new Promise((r) => setTimeout(r, 250));
+      }
+      const stg = stateRead();
+      stg.lastGrowthPlusAt = Date.now();
+      stg.lastGrowthPlus = {
+        accounts: details.length,
+        activityClaimed: details.reduce((n, d) => n + ((d.steps && d.steps.activityTasks && d.steps.activityTasks.claimed) || 0), 0),
+        activityVerified: details.reduce((n, d) => n + ((d.steps && d.steps.activityTasks && d.steps.activityTasks.verified) || 0), 0),
+        makeup: details.filter((d) => d.steps && d.steps.makeup && d.steps.makeup.ok && !d.steps.makeup.skipped).length,
+        errors: details.filter((d) => d.ok === false).map((d) => ({ uid: d.uid, error: d.error || '' })).slice(0, 5),
+      };
+      stateSave(stg);
+    }
+    // 夜猫子窗口（默认关，消耗真实对话）：北京时间 23:00–08:00，每号每日一次
+    if (cfg.autoNightOwl === true && require('./growth-plus.js').inNightOwlWindow()) {
+      for (const a of accounts) {
+        try { await require('./growth-plus.js').nightOwl(a.uid); } catch (_) {}
+        await new Promise((r) => setTimeout(r, 400));
+      }
     }
     // 活跃保活（默认关，消耗一次模型调用）：云端会话激活刷当日活跃
     if (cfg.autoKeepalive) {
@@ -121,6 +149,7 @@ async function runOnce(trigger = 'tick') {
           keepalive: require('./growth-keepalive.js').pruneState(),
           tokenKeepalive: require('./token-keepalive.js').pruneState(),
           sessionMaint: require('./session-maint.js').pruneState(),
+          poolSelect: require('./pool-select.js').pruneState(),
         };
         const st2 = stateRead(); st2.lastCleanupAt = Date.now(); st2.lastCleanup = cleaned; stateSave(st2);
         if (Object.values(cleaned).some((n) => n > 0)) log('scheduler', `状态清理：限流 ${cleaned.ratelimit} · 活跃 ${cleaned.keepalive} · 令牌 ${cleaned.tokenKeepalive} · 会话维护 ${cleaned.sessionMaint}`);
@@ -151,18 +180,16 @@ async function evaluateAutoSwitch(accounts) {
     log('scheduler', `自动切号：冷却中（距上次 ${Math.round((Date.now() - st.lastAutoSwitchAt) / 1000)}s），跳过`);
     return;
   }
-  const withVal = pool.listAccounts()
-    .filter((a) => a.enabled && !a.missing && a.uid !== current.uid)
-    .map((a) => {
-      const x = health.peekHealth(a.uid);
-      const dead = x && (x.status === 'auth_failed' || x.expired === true);
-      const credits = x ? (x.creditUnlimited ? 1e9 : (typeof x.credits === 'number' ? x.credits : -1)) : -1;
-      return { uid: a.uid, nickname: a.nickname, sticky: a.sticky === true, dead, credits };
-    })
-    .filter((a) => !a.dead && (a.credits > 0 || a.credits === 1e9));
+  const ps = require('./pool-select.js');
+  const withVal = ps.rank(pool.listAccounts())
+    .filter((x) => !x.excluded && x.uid !== current.uid)
+    .filter((x) => {
+      const h = health.peekHealth(x.uid);
+      if (h && (h.status === 'auth_failed' || h.expired === true)) return false;
+      return x.unlimited || (typeof x.credits === 'number' && x.credits >= ps.settings().creditFloor);
+    });
   if (!withVal.length) { log('scheduler', '自动切号：无健康候选账号，保持当前'); return; }
-  withVal.sort((a, b) => ((b.sticky === true) - (a.sticky === true)) || (b.credits - a.credits));
-  const target = withVal[0];
+  const target = { uid: withVal[0].uid, nickname: withVal[0].nickname, credits: withVal[0].unlimited ? 1e9 : withVal[0].credits, score: withVal[0].score };
   const st2 = stateRead();
   st2.lastAutoSwitchAt = Date.now();
   st2.lastAutoSwitchTo = target.uid;
@@ -229,7 +256,7 @@ function status() {
   const accounts = pool.listAccounts().filter((a) => a.enabled && !a.missing);
   const today = accounts.map((a) => {
     const st = checkin.stateFor(a.uid);
-    return { uid: a.uid, nickname: a.nickname, sticky: a.sticky === true, ok: !!(st && st.ok), skipped: !!(st && st.skipped), reward: st && st.reward != null ? st.reward : null, reason: st && !st.ok ? (st.reason || '') : '' };
+    return { uid: a.uid, nickname: a.nickname, sticky: a.sticky === true, ok: !!(st && st.ok), skipped: !!(st && st.skipped), reward: st && st.reward != null ? st.reward : null, verified: !!(st && st.verified), status: (st && st.status) || (st && st.ok ? 'LEGACY' : null), reason: st && !st.ok ? (st.reason || '') : '' };
   });
   const last = stateRead();
   return {
@@ -254,25 +281,30 @@ function status() {
   };
 }
 
-function armTimer(minutes) {
-  if (timer) clearInterval(timer);
-  timer = setInterval(() => { runOnce('tick').catch((e) => log('scheduler', `巡签异常: ${e.message}`)); }, minutes * 60 * 1000);
+// 动态下一拍：支持分钟级多时点（scheduleTimes）+ 随机抖动（scheduleJitterMin），否则回退 tickMinutes
+function armTimer() {
+  if (timer) clearTimeout(timer);
+  const delay = require('./pool-select.js').nextTickDelayMs(loadConfig());
+  timer = setTimeout(() => {
+    timer = null;
+    runOnce('tick').catch((e) => log('scheduler', `巡签异常: ${e.message}`)).finally(() => armTimer());
+  }, delay);
   timer.unref?.();
 }
 
 function start() {
   const cfg = loadConfig();
-  armTimer(Number(cfg.tickMinutes) || 15);
+  armTimer();
   setTimeout(() => { runOnce('boot').catch((e) => log('scheduler', `首轮巡签异常: ${e.message}`)); }, BOOT_DELAY_MS).unref?.();
   // 自动更新巡检：启动 90s 后首查，之后每 6 小时
   setTimeout(() => { autoUpdateTick('boot').catch(() => {}); }, 90 * 1000).unref?.();
   updateTimer = setInterval(() => { autoUpdateTick('tick').catch(() => {}); }, UPDATE_INTERVAL_MS);
   updateTimer.unref?.();
-  log('scheduler', `已启动：每 ${Number(cfg.tickMinutes) || 15} 分钟一拍，启动后 ${BOOT_DELAY_MS / 1000}s 首轮；更新检查每 ${UPDATE_INTERVAL_MS / 3600000}h`);
+  log('scheduler', `已启动：${cfg.scheduleTimes && cfg.scheduleTimes.length ? '时点 ' + cfg.scheduleTimes.join(',') : '每 ' + (Number(cfg.tickMinutes) || 15) + ' 分钟一拍'}，启动后 ${BOOT_DELAY_MS / 1000}s 首轮；更新检查每 ${UPDATE_INTERVAL_MS / 3600000}h`);
 }
 
 function stop() {
-  if (timer) { clearInterval(timer); timer = null; }
+  if (timer) { clearTimeout(timer); timer = null; }
   if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
 }
 

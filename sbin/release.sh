@@ -12,7 +12,7 @@ TAG="v$VERSION"
 
 # 打包 + 校验
 bash "$DIR/sbin/pack.sh" "$VERSION"
-ASSET="$DIR/dist/WorkDaddy-Lite-$VERSION-darwin.zip"
+ASSET="$DIR/dist/WorkBuddy-Tools-$VERSION-darwin.zip"
 [ -f "$ASSET" ] || { echo "✗ 产物缺失: $ASSET"; exit 1; }
 
 # Tag（指向已提交内容）
@@ -23,7 +23,7 @@ git -C "$DIR" push origin "$TAG" 2>/dev/null || echo "（未配置远端，跳�
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   NOTES="$DIR/dist/RELEASE-NOTES-$VERSION.md"
   {
-    echo "## WorkDaddy Lite $VERSION"
+    echo "## WorkBuddy Tools $VERSION"
     echo
     echo "- macOS（darwin arm64/x86_64）zip：内置 daemon + 面板 + 启动脚本，纯 Node ≥22 零依赖"
     echo "- SHA-256 见同目录 .sha256 文件；安装：解压后 \`bash scripts/relaunch-with-cdp.sh\`"

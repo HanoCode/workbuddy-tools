@@ -1,32 +1,26 @@
 'use strict';
 // core.js —— 路径、日志、原子写等基础工具（零第三方依赖）
 const fs = require('node:fs');
-const os = require('node:os');
 const path = require('node:path');
 const crypto = require('node:crypto');
+const pp = require('./platform-paths.js');
 
-const IS_MAC = process.platform === 'darwin';
-const IS_WIN = process.platform === 'win32';
-const IS_LINUX = process.platform === 'linux';
+const IS_MAC = pp.IS_MAC;
+const IS_WIN = pp.IS_WIN;
+const IS_LINUX = pp.IS_LINUX;
 
-const appSupport = IS_WIN
-  ? path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'))
-  : IS_LINUX
-    ? (process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'))
-    : path.join(os.homedir(), 'Library', 'Application Support');
+const appSupport = pp.appSupport();
 
 // 数据目录沿用原 WorkDaddy 布局：旧用户账号备份零迁移直接可用。
 // 可用 WD_DATA_DIR 覆盖（多 profile 并行实例时使用，如 WorkBuddy AI 演示实例）。
 const DATA_DIR = process.env.WD_DATA_DIR
   ? path.resolve(process.env.WD_DATA_DIR)
-  : path.join(appSupport, 'WorkDaddy');
-const WB_ROOT_FALLBACK = path.join(os.homedir(), '.workbuddy');
+  : pp.dataDirFor('workbuddy-cn');
+const WB_ROOT_FALLBACK = pp.wbRoot();
 
-// 官方登录文件（macOS 路径；其余平台后续接入）。WD_AUTH_FILE 可覆盖（AI 版等）。
-const extensionAuth = path.join(appSupport, 'CodeBuddyExtension', 'Data', 'Public', 'auth');
-const AUTH_FILE = process.env.WD_AUTH_FILE
-  ? path.resolve(process.env.WD_AUTH_FILE)
-  : path.join(extensionAuth, 'workbuddy-desktop.info');
+// 官方登录文件（跨平台；扩展层与令牌域保持一致，不做跨候选混写）。WD_AUTH_FILE 可覆盖。
+const extensionAuth = pp.extensionAuth();
+const AUTH_FILE = pp.authFileFor('workbuddy-cn');
 
 function ensureDirs() {
   const appauth = process.env.WD_DATA_DIR

@@ -7,25 +7,23 @@
 // 安全边界：仅回环；实例令牌只在 daemon 内存中使用，API 响应永不回传。
 const fs = require('node:fs');
 const path = require('node:path');
-const os = require('node:os');
 const { DATA_DIR, atomicWrite, log } = require('./core.js');
+const pp = require('./platform-paths.js');
 
-const HOME = os.homedir();
-const APP_SUPPORT = path.join(HOME, 'Library', 'Application Support');
-const AUTH_DIR = path.join(APP_SUPPORT, 'CodeBuddyExtension', 'Data', 'Public', 'auth');
 const DAEMON_FILE = path.join(__dirname, 'daemon.js');
 
-// 内置家族注册表（id 规范化；应用/登录文件存在才视为已安装）
+// 内置家族注册表（跨平台路径由 platform-paths 解析；应用/登录文件存在才视为已安装）
 const BUILTIN = [
-  { id: 'workbuddy-cn', label: 'WorkBuddy CN', appBin: '/Applications/WorkBuddy.app/Contents/MacOS/Electron', appName: 'WorkBuddy',
-    authFile: path.join(AUTH_DIR, 'workbuddy-desktop.info'), dataDir: path.join(APP_SUPPORT, 'WorkDaddy'), apiPort: 47832, cdpPort: 9222 },
-  { id: 'codebuddy-cn', label: 'CodeBuddy CN', appBin: '/Applications/CodeBuddy.app/Contents/MacOS/Electron', appName: 'CodeBuddy',
-    authFile: path.join(AUTH_DIR, 'codebuddy-desktop.info'), dataDir: path.join(APP_SUPPORT, 'WorkDaddy-CodeBuddy-CN'), apiPort: 47834, cdpPort: 9224 },
-  { id: 'workbuddy-ai', label: 'WorkBuddy AI', appBin: '/Applications/WorkBuddy AI.app/Contents/MacOS/Electron', appName: 'WorkBuddy AI',
-    authFile: path.join(AUTH_DIR, 'workbuddy-desktop-ai.info'), dataDir: path.join(APP_SUPPORT, 'WorkDaddy-AI-lite'), apiPort: 47836, cdpPort: 9225 },
-  { id: 'codebuddy-ai', label: 'CodeBuddy AI', appBin: '/Applications/CodeBuddy AI.app/Contents/MacOS/Electron', appName: 'CodeBuddy AI',
-    authFile: path.join(AUTH_DIR, 'codebuddy-desktop-ai.info'), dataDir: path.join(APP_SUPPORT, 'WorkDaddy-CodeBuddy-AI'), apiPort: 47835, cdpPort: 9227 },
-];
+  { id: 'workbuddy-cn', label: 'WorkBuddy CN', appName: 'WorkBuddy', apiPort: 47832, cdpPort: 9222 },
+  { id: 'codebuddy-cn', label: 'CodeBuddy CN', appName: 'CodeBuddy', apiPort: 47834, cdpPort: 9224 },
+  { id: 'workbuddy-ai', label: 'WorkBuddy AI', appName: 'WorkBuddy AI', apiPort: 47836, cdpPort: 9225 },
+  { id: 'codebuddy-ai', label: 'CodeBuddy AI', appName: 'CodeBuddy AI', apiPort: 47835, cdpPort: 9227 },
+].map((e) => ({
+  ...e,
+  appBin: pp.appBinCandidates(e.id).find((p) => fs.existsSync(p)) || pp.appBinCandidates(e.id)[0] || '',
+  authFile: pp.authFileFor(e.id),
+  dataDir: pp.dataDirFor(e.id),
+}));
 
 // 注册表：BUILTIN + DATA_DIR/family.json 覆盖/扩展（自定义条目至少给 id/label/apiPort）
 function registry() {

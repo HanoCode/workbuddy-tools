@@ -152,7 +152,7 @@ async function activate(uid, { model, prompt, timeoutMs } = {}) {
     // 4) initialize → session/prompt
     await sendRpc('initialize', {
       protocolVersion: 1,
-      clientInfo: { name: 'workdaddy-lite-keepalive', version: '0.1.0' },
+      clientInfo: { name: 'workbuddy-tools-keepalive', version: '0.1.0' },
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, _meta: { 'codebuddy.ai': { question: false, terminalOutput: false } } },
     });
     const res = await sendRpc('session/prompt', { sessionId, prompt: [{ type: 'text', text }] });

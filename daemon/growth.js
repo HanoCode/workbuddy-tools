@@ -91,13 +91,19 @@ async function fetchGrowth(uid, { refresh = false } = {}) {
 }
 
 // ---- 写操作 ----
-function claimTask(uid, taskCode) {
+async function claimTask(uid, taskCode) {
   const code = String(taskCode || '');
-  if (!/^[A-Za-z0-9_.-]{1,96}$/.test(code)) return Promise.resolve({ uid, ok: false, error: '任务码无效' });
-  return postData(uid, 'taskClaim', {}, { code }).then((r) => ({ uid, ...r }));
+  if (!/^[A-Za-z0-9_.-]{1,96}$/.test(code)) return { uid, ok: false, error: '任务码无效' };
+  const r = await postData(uid, 'taskClaim', {}, { code });
+  if (!r.ok) return { uid, ...r };
+  const v = await require('./verify.js').verifyTaskClaim(uid, code);
+  return { uid, ...r, verify: v, status: v.status, verified: v.verified };
 }
-function redeemTier(uid, tier) {
-  return postData(uid, 'redeem', { tier: String(tier), client_token: uuid() }).then((r) => ({ uid, ...r }));
+async function redeemTier(uid, tier) {
+  const r = await postData(uid, 'redeem', { tier: String(tier), client_token: uuid() });
+  if (!r.ok) return { uid, ...r };
+  const v = await require('./verify.js').verifyTierRedeem(uid, tier);
+  return { uid, ...r, verify: v, status: v.status, verified: v.verified };
 }
 function useMakeupCard(uid, targetDate) {
   return postData(uid, 'makeup', { target_date: String(targetDate) }).then((r) => ({ uid, ...r }));
@@ -121,7 +127,7 @@ function travelStatus(uid) { return getData(uid, 'travelStatus').then((r) => ({ 
 async function sweepAccountInner(uid, { log: verbose } = {}) {
   const token = await keyring.validTokenForUid(uid);
   if (!token) return { uid, ok: false, error: '无可用令牌' };
-  const out = { uid, accepted: 0, claimed: 0, redeemed: 0, travel: 0, travelDeparted: 0, blindBox: 0, drawn: 0, errors: [] };
+  const out = { uid, accepted: 0, claimed: 0, verifiedClaims: 0, redeemed: 0, verifiedRedeems: 0, travel: 0, travelDeparted: 0, blindBox: 0, drawn: 0, errors: [] };
   // 官方业务性拒绝（连续登录不足、本月已兑换等）属正常状态，不计入错误；只记录令牌失效/网络等真实故障
   const BENIGN = /连续登录天数不足|本月已兑换|已兑换|次数不足|已领取|已过期|未达到|条件不足|不在活动期|暂无(?![^]*令牌)/i;
   const addErr = (where, e) => {
@@ -148,7 +154,7 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
       const claimable = list2.filter((t) => t.has_reward === true && (t.claimed_button_style === 'green' || String(t.accept_status || '') === 'completed'));
       for (const t of claimable.slice(0, 20)) {
         const rc = await claimTask(uid, t.task_code || t.code || '');
-        if (rc.ok) out.claimed++; else addErr('领取', rc);
+        if (rc.ok) { out.claimed++; if (rc.verified) out.verifiedClaims++; } else addErr('领取', rc);
         await sleep(250);
       }
     } else addErr('任务', t1);
@@ -161,7 +167,7 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
     for (const t of tiers) {
       if (!t.tier || t.status === 'locked' || t.status === 'claimed') continue;
       const rr = await redeemTier(uid, t.tier);
-      if (rr.ok) out.redeemed++; else addErr('兑换 ' + t.tier, rr);
+      if (rr.ok) { out.redeemed++; if (rr.verified) out.verifiedRedeems++; } else addErr('兑换 ' + t.tier, rr);
       await sleep(250);
     }
   } catch (e) { addErr('档位', e); }

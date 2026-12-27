@@ -31,7 +31,7 @@ function winTaskRun() {
 }
 
 function envPairs() {
-  const keys = ['WD_DATA_DIR', 'WD_AUTH_FILE', 'WD_APP_BIN', 'WD_WB_ROOT', 'WBSWITCH_PORT', 'WBSWITCH_CDP_PORT'];
+  const keys = ['WD_DATA_DIR', 'WD_AUTH_FILE', 'WD_APP_BIN', 'WD_WB_ROOT', 'WBSWITCH_PORT', 'WBSWITCH_CDP_PORT', 'WD_BOOT_CLIENT'];
   const out = {};
   for (const k of keys) if (process.env[k]) out[k] = process.env[k];
   if (!out.PATH) out.PATH = '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin';
@@ -57,6 +57,11 @@ function plistContent() {
 ${envXml}
   </dict>
   <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key>
+  <dict>
+    <!-- 非 0 退出（含被 kill -9）由 launchd 重新拉起；优雅退出（watchdog.stop / SIGTERM）不重启 -->
+    <key>SuccessfulExit</key><false/>
+  </dict>
   <key>ProcessType</key><string>Interactive</string>
   <key>StandardOutPath</key><string>${xmlEscape(path.join(os.tmpdir(), 'workdaddy-lite.out.log'))}</string>
   <key>StandardErrorPath</key><string>${xmlEscape(path.join(os.tmpdir(), 'workdaddy-lite.err.log'))}</string>
@@ -68,7 +73,7 @@ ${envXml}
 function unitContent() {
   const envs = Object.entries(envPairs()).map(([k, v]) => `Environment=${k}=${v}`).join('\n');
   return `[Unit]
-Description=WorkDaddy Lite watchdog (${profileKey()})
+Description=WorkBuddy Tools watchdog (${profileKey()})
 After=graphical-session.target
 
 [Service]
