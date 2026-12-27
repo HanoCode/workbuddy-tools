@@ -651,10 +651,15 @@ function renderDetail(uid) {
         .catch(function(e){ toast('失败：' + e.message, false); });
     };
     if (a.enabled === false) return doSet(); // 启用无需确认
+    if (localStorage.getItem('wd-skip-disable-confirm') === '1') return doSet(); // 勾选过「不再提示」
     var m = openModal('停用账号「' + esc(a.nickname) + '」',
       '<div class="hint">停用后调度器跳过该账号（不巡签、不参与调度），备份保留；随时可在此重新启用。</div>',
+      '<div class="hint" style="margin-top:9px"><label style="display:flex;gap:6px;align-items:center"><input type="checkbox" id="wd-dis-skip">不再提示（可在设置页重置提示）</label></div>' +
       '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-dis-go" style="background:var(--wo)">确认停用</button>');
     m.querySelector('[data-x]').addEventListener('click', closeModal);
+    m.querySelector('#wd-dis-skip').addEventListener('change', function(){
+      localStorage.setItem('wd-skip-disable-confirm', this.checked ? '1' : '0');
+    });
     m.querySelector('#wd-dis-go').addEventListener('click', function(){ closeModal(); doSet(); });
   });
   var del = q('#wd-d-del');
@@ -889,7 +894,8 @@ function renderSettings() {
     '<div class="setrow"><span class="k">巡签节奏 <span class="d">自动签到与健康巡检的拍间隔</span></span><span class="ctl"><select id="wd-s-tick">' +
       [3,5,10,15,30,60].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.tickMinutes) === v ? ' selected' : '') + '>每 ' + v + ' 分钟</option>'; }).join('') + '</select></span></div>' +
     '<div class="setrow"><span class="k">签到门控 <span class="d">当日到点后才开签（本地时区）</span></span><span class="ctl"><input id="wd-s-gate" placeholder="HH:MM" value="' + esc(String(cfg.checkinAfter || '')) + '" style="width:76px"></span></div>' +
-    '<div class="setrow"><span class="k">自动切号 <span class="d">当前账号失效/积分耗尽时自动切到最优健康账号（会话保留+完整切换链；sticky 账号不会被替换）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-asw">' + (cfg.autoSwitch ? '已开启（默认关）' : '已关闭（默认关）') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">奖励巡收 <span class="d">每拍自动接取任务/领取奖励/兑换档位/旅行领取/抽奖（全走官方任务体系）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-rsw">' + (cfg.autoRewardsSweep ? '已开启（默认开）' : '已关闭') + '</button></span></div>' +
+        '<div class="setrow"><span class="k">自动切号 <span class="d">当前账号失效/积分耗尽时自动切到最优健康账号（会话保留+完整切换链；sticky 账号不会被替换）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-asw">' + (cfg.autoSwitch ? '已开启（默认关）' : '已关闭（默认关）') + '</button></span></div>' +
     '<div class="setrow"><span class="k">切号冷却 <span class="d">两次自动切号的最小间隔</span></span><span class="ctl"><select id="wd-s-aswcd">' +
       [60, 300, 900, 1800].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.autoSwitchCooldownSec) === v ? ' selected' : '') + '>' + (v >= 60 ? (v / 60) + ' 分钟' : v + ' 秒') + '</option>'; }).join('') + '</select></span></div>' +
         '<div class="setrow"><span class="k">会话保留条数 <span class="s2 d">切换时复制到目标账号的会话上限</span></span><span class="ctl"><select id="wd-s-keep">' +
@@ -940,6 +946,11 @@ function renderSettings() {
     if (v && !/^\d{1,2}:\d{2}$/.test(v)) { toast('格式应为 HH:MM', false); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ checkinAfter: v }) })
       .then(function(r){ state.settings.config = r.config; toast('签到门控已保存', true); })
+      .catch(function(e){ toast('失败：' + e.message, false); });
+  });
+  q('#wd-s-rsw').addEventListener('click', function(){
+    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoRewardsSweep: !cfg.autoRewardsSweep }) })
+      .then(function(r){ state.settings.config = r.config; toast(r.config.autoRewardsSweep ? '奖励巡收已开启' : '奖励巡收已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-asw').addEventListener('click', function(){
@@ -1105,6 +1116,7 @@ function renderGrowth() {
     }
     var tiers = (st.tiers || []).filter(function(t){ return t.status && t.status !== 'locked' && t.status !== 'claimed'; });
     if (tiers.length) sub.push('<button class="btn ghost" data-gredeem="' + esc(a.uid) + '" data-tier="' + esc(String(tiers[0].tier)) + '" style="color:var(--wo-t);font-weight:600">兑换 ' + esc(String(tiers[0].tier)) + ' 档</button>');
+    if (a.enabled !== false) sub.push('<button class="btn ghost" data-gsweep="' + esc(a.uid) + '">巡收</button>');
     var ck = a.checkin || {};
     var ckTag = ck.ok ? '<span class="tag t-ok">' + (ck.skipped ? '已签' : '签到 +' + esc(String(ck.reward != null ? ck.reward : 0))) + '</span>'
                       : '<span class="tag t-err" data-tip="' + esc(ck.reason) + '">未签</span>';
@@ -1153,6 +1165,25 @@ function renderGrowth() {
           loadGrowth(true).then(function(){ if (state.tab === 'growth') renderGrowth(); });
         })
         .catch(function(e){ btn.disabled = false; toast('兑换失败：' + e.message, false); });
+    });
+  });
+  bodyEl.querySelectorAll('[data-gsweep]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      btn.disabled = true; btn.textContent = '巡收中…';
+      api('/api/growth/sweep', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:btn.dataset.gsweep }) })
+        .then(function(r){
+          btn.disabled = false; btn.textContent = '巡收';
+          var parts = [];
+          if (r.accepted) parts.push('接取 ' + r.accepted);
+          if (r.claimed) parts.push('领取 ' + r.claimed);
+          if (r.redeemed) parts.push('兑换 ' + r.redeemed);
+          if (r.travel) parts.push('旅行 ' + r.travel);
+          if (r.drawn) parts.push('抽奖 ' + r.drawn);
+          var msg = parts.length ? '巡收完成：' + parts.join(' · ') : '巡收完成：暂无可收奖励' + (r.errors && r.errors.length ? '（' + r.errors[0] + '）' : '');
+          toast(msg, r.ok);
+          loadGrowth(true).then(function(){ if (state.tab === 'growth') renderGrowth(); });
+        })
+        .catch(function(e){ btn.disabled = false; btn.textContent = '巡收'; toast('巡收失败：' + e.message, false); });
     });
   });
 }

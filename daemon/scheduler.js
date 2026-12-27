@@ -8,13 +8,14 @@ const { DATA_DIR, atomicWrite, readJson, log } = require('./core.js');
 const pool = require('./pool.js');
 const checkin = require('./checkin.js');
 const health = require('./health.js');
+const growth = require('./growth.js');
 
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const STATE_FILE = path.join(DATA_DIR, 'scheduler-state.json');
 const TICK_MS = 15 * 60 * 1000;
 const BOOT_DELAY_MS = 20 * 1000;
 
-function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, ...readJson(CONFIG_FILE, {}) }; }
+function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, autoRewardsSweep: true, ...readJson(CONFIG_FILE, {}) }; }
 function saveConfig(patch) {
   patch = patch || {};
   if (patch.tickMinutes != null) { const t = Math.round(Number(patch.tickMinutes)); if (t >= 3 && t <= 120) patch.tickMinutes = t; else delete patch.tickMinutes; }
@@ -69,6 +70,17 @@ async function runOnce(trigger = 'tick') {
     log('scheduler', `巡签一轮（${trigger}）：成功 ${state.success} · 已签 ${state.skippedAlready} · 失败 ${state.failed}/${state.total}`);
     // 同拍积分巡检：填充 5 分钟共享缓存（面板/控制台的积分展示依赖），失败不阻断
     await health.checkAll(accounts.map((a) => a.uid)).catch(() => {});
+    // 奖励巡收（默认开）：自动接取/领取/兑换/旅行/抽奖，全走官方任务体系自身动作
+    if (cfg.autoRewardsSweep) {
+      const sweepOut = [];
+      for (const a of accounts) {
+        try { sweepOut.push(await growth.sweepAccount(a.uid)); } catch (e) { sweepOut.push({ uid: a.uid, ok: false, error: e.message }); }
+        await new Promise((r) => setTimeout(r, 300));
+      }
+      const tot = sweepOut.reduce((n, r) => ({ accepted: n.accepted + (r.accepted || 0), claimed: n.claimed + (r.claimed || 0), redeemed: n.redeemed + (r.redeemed || 0), travel: n.travel + (r.travel || 0), drawn: n.drawn + (r.drawn || 0) }), { accepted: 0, claimed: 0, redeemed: 0, travel: 0, drawn: 0 });
+      const st3 = stateRead(); st3.lastSweepAt = Date.now(); st3.lastSweep = tot; stateSave(st3);
+      if (tot.claimed + tot.redeemed + tot.accepted + tot.travel + tot.drawn > 0) log('scheduler', `奖励巡收：接取 ${tot.accepted} · 领取 ${tot.claimed} · 兑换 ${tot.redeemed} · 旅行 ${tot.travel} · 抽奖 ${tot.drawn}`);
+    }
     // 健康联动自动切号（默认关）：当前账号失格（令牌失效/积分耗尽）且非 sticky → 切到最优健康账号
     if (cfg.autoSwitch && autoSwitchFn) evaluateAutoSwitch(accounts).catch((e) => log('autoswitch', `评估异常: ${e.message}`));
     return { ok: true, ...state };

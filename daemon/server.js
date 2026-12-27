@@ -102,6 +102,11 @@ function createServer({ port, token, handlers }) {
           : await handlers.growthMakeup(j);
         return json(200, r);
       }
+      if (req.method === 'POST' && p === '/api/growth/sweep') {
+        const body = await readBody(req, 4096);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        return json(200, await handlers.growthSweep(j));
+      }
 
       // ---- 自动签到调度器 ----
       if (req.method === 'GET' && p === '/api/scheduler') return json(200, handlers.schedulerStatus());

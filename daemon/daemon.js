@@ -245,6 +245,11 @@ const handlers = {
     if (!id || !tier) return { ok: false, error: '缺少账号或档位' };
     return growth.redeemTier(String(id), String(tier));
   },
+  async growthSweep(patch) {
+    const id = patch && patch.id;
+    if (!id) return { ok: false, error: '缺少账号' };
+    return growth.sweepAccount(String(id));
+  },
   async growthMakeup(patch) {
     const id = patch && patch.id, date = patch && patch.date;
     if (!id || !date) return { ok: false, error: '缺少账号或日期' };
@@ -288,7 +293,7 @@ const handlers = {
   // ---- 配置（设置 Tab 数据面；白名单键） ----
   configGet() { return { ok: true, config: scheduler.loadConfig() }; },
   configSet(patch) {
-    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec'];
+    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep'];
     const p = {};
     for (const k of allowed) if (patch && k in patch) p[k] = patch[k];
     return { ok: true, config: scheduler.saveConfig(p) };
