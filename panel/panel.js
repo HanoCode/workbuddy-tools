@@ -327,7 +327,9 @@ var tipEl = document.createElement('div');
 tipEl.className = 'wdtip';
 root.appendChild(tipEl);
 var tipTimer = null;
-function tipHide(){ clearTimeout(tipTimer); tipEl.style.opacity = '0'; }
+var tipHost = null;
+function tipHide(){ clearTimeout(tipTimer); tipHost = null; tipEl.style.opacity = '0'; }
+root.addEventListener('pointerdown', function(){ tipHide(); }, true);
 root.addEventListener('mouseover', function(e){
   var t = e.target && e.target.closest ? e.target.closest('[data-tip]') : null;
   if (!t || (e.relatedTarget && t.contains(e.relatedTarget))) return; // 宿主内部移动不重复触发
@@ -335,6 +337,7 @@ root.addEventListener('mouseover', function(e){
   tipTimer = setTimeout(function(){
     var txt = t.getAttribute('data-tip');
     if (!txt) return;
+    tipHost = t;
     tipEl.textContent = txt;
     tipEl.style.display = 'block';
     tipEl.style.opacity = '0';
@@ -356,6 +359,12 @@ root.addEventListener('mouseout', function(e){
 function setPanel(v) {
   state.open = v;
   panel.classList.toggle('hide', !v);
+  if (!v) {
+    tipHide();
+    var im = root.querySelector('.instmenu');
+    if (im) im.remove();
+    state.instMenuOpen = false;
+  }
   detectTheme();
   if (v) {
     refresh(); renderTab();
@@ -393,6 +402,7 @@ refresh();
 
 /* ---------------- Tab 渲染 ---------------- */
 function renderTab() {
+  tipHide();
   if (state.tab === 'accounts') return state.detailUid ? renderDetail(state.detailUid) : renderAccounts();
   if (state.tab === 'settings') return renderSettings();
   if (state.tab === 'keep') return renderKeep();
@@ -1524,6 +1534,9 @@ mo.observe(document.documentElement, {attributes:true, attributeFilter:['class',
 var healTimer = setInterval(function(){
   if (window.__wdPanelEpoch !== EPOCH) { teardown(); return; }
   if (!document.body.contains(root)) document.body.appendChild(root);
+  if (tipHost && !document.body.contains(tipHost)) tipHide(); // 宿主被重渲染/移除 → 提示滞留兜底
+  var staleMenu = root.querySelector('.instmenu');
+  if (staleMenu && !state.instMenuOpen) staleMenu.remove();
   detectTheme();
 }, 3000);
 detectTheme();
