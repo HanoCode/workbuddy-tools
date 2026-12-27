@@ -14,7 +14,7 @@ const STATE_FILE = path.join(DATA_DIR, 'scheduler-state.json');
 const TICK_MS = 15 * 60 * 1000;
 const BOOT_DELAY_MS = 20 * 1000;
 
-function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, ...readJson(CONFIG_FILE, {}) }; }
+function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, ...readJson(CONFIG_FILE, {}) }; }
 function saveConfig(patch) {
   patch = patch || {};
   if (patch.tickMinutes != null) { const t = Math.round(Number(patch.tickMinutes)); if (t >= 3 && t <= 120) patch.tickMinutes = t; else delete patch.tickMinutes; }
@@ -29,6 +29,9 @@ function stateSave(state) { atomicWrite(STATE_FILE, JSON.stringify(state, null, 
 
 let timer = null;
 let running = false;
+let autoSwitchFn = null; // daemon 注册的完整切换链（会话保留 → 写凭据 → 生效）
+
+function setAutoSwitcher(fn) { autoSwitchFn = fn; }
 
 // 一轮巡签：返回结果数组；同时落盘状态（面板/控制台读）
 async function runOnce(trigger = 'tick') {
@@ -65,10 +68,54 @@ async function runOnce(trigger = 'tick') {
     stateSave(state);
     log('scheduler', `巡签一轮（${trigger}）：成功 ${state.success} · 已签 ${state.skippedAlready} · 失败 ${state.failed}/${state.total}`);
     // 同拍积分巡检：填充 5 分钟共享缓存（面板/控制台的积分展示依赖），失败不阻断
-    health.checkAll(accounts.map((a) => a.uid)).catch(() => {});
+    await health.checkAll(accounts.map((a) => a.uid)).catch(() => {});
+    // 健康联动自动切号（默认关）：当前账号失格（令牌失效/积分耗尽）且非 sticky → 切到最优健康账号
+    if (cfg.autoSwitch && autoSwitchFn) evaluateAutoSwitch(accounts).catch((e) => log('autoswitch', `评估异常: ${e.message}`));
     return { ok: true, ...state };
   } finally {
     running = false;
+  }
+}
+
+// 健康联动自动切号评估：sticky 常驻语义 + 冷却防抖（默认 300s）+ 健康候选择优
+async function evaluateAutoSwitch(accounts) {
+  const current = pool.readCurrent();
+  if (!current) return;
+  const curMeta = accounts.find((a) => a.uid === current.uid) || (pool.listAccounts().find((a) => a.isCurrent) || {});
+  if (curMeta.sticky) return; // sticky：用户指定的常驻账号，自动调度不替换
+  const h = health.peekHealth(current.uid);
+  const bad = h && (h.status === 'auth_failed' || h.expired === true || (typeof h.credits === 'number' && h.credits <= 0 && !h.creditUnlimited));
+  if (!bad) return;
+  const cfg = loadConfig();
+  const cooldown = (Number(cfg.autoSwitchCooldownSec) || 300) * 1000;
+  const st = stateRead();
+  if (st.lastAutoSwitchAt && Date.now() - st.lastAutoSwitchAt < cooldown) {
+    log('scheduler', `自动切号：冷却中（距上次 ${Math.round((Date.now() - st.lastAutoSwitchAt) / 1000)}s），跳过`);
+    return;
+  }
+  const withVal = pool.listAccounts()
+    .filter((a) => a.enabled && !a.missing && a.uid !== current.uid)
+    .map((a) => {
+      const x = health.peekHealth(a.uid);
+      const dead = x && (x.status === 'auth_failed' || x.expired === true);
+      const credits = x ? (x.creditUnlimited ? 1e9 : (typeof x.credits === 'number' ? x.credits : -1)) : -1;
+      return { uid: a.uid, nickname: a.nickname, sticky: a.sticky === true, dead, credits };
+    })
+    .filter((a) => !a.dead && (a.credits > 0 || a.credits === 1e9));
+  if (!withVal.length) { log('scheduler', '自动切号：无健康候选账号，保持当前'); return; }
+  withVal.sort((a, b) => ((b.sticky === true) - (a.sticky === true)) || (b.credits - a.credits));
+  const target = withVal[0];
+  const st2 = stateRead();
+  st2.lastAutoSwitchAt = Date.now();
+  st2.lastAutoSwitchTo = target.uid;
+  stateSave(st2);
+  log('scheduler', `自动切号触发：${current.nickname} 失格（${h ? h.status : '?'}）→ 切到 ${target.nickname}（${target.credits === 1e9 ? '∞' : target.credits} 分）`);
+  if (!autoSwitchFn) { log('scheduler', '自动切号：切换链未注册，跳过'); return; }
+  try {
+    const r = await autoSwitchFn(target.uid);
+    log('scheduler', `自动切号完成：${target.nickname} · effect=${r && r.effect || '?'}${r && r.ok === false ? '（失败）' : ''}`);
+  } catch (e) {
+    log('scheduler', `自动切号失败: ${e.message}`);
   }
 }
 
@@ -114,4 +161,4 @@ function start() {
 
 function stop() { if (timer) { clearInterval(timer); timer = null; } }
 
-module.exports = { start, stop, runOnce, status, loadConfig, saveConfig };
+module.exports = { start, stop, runOnce, status, loadConfig, saveConfig, setAutoSwitcher };

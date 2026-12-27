@@ -229,4 +229,83 @@ async function testProvider(payload = {}) {
   return { ok: true, chatUrl, provider: providerName, total: results.length, okCount: okN, results };
 }
 
-module.exports = { list, addProvider, removeProvider, fetchModels, testProvider, managedRead, managedWrite };
+// ---- CC Switch 导入（~/.cc-switch/config.json，v2+：claude/codex providers + universal providers） ----
+const CCS_FILE = path.join(os.homedir(), '.cc-switch', 'config.json');
+
+function ccSwitchScan() {
+  let raw;
+  try { raw = JSON.parse(fs.readFileSync(CCS_FILE, 'utf8')); } catch (_) {
+    return { ok: false, error: '未找到 CC Switch 配置（~/.cc-switch/config.json）——未安装或未使用' };
+  }
+  const out = [];
+  const seen = new Set();
+  const push = (name, baseUrl, apiKey, models) => {
+    name = String(name || '').trim(); baseUrl = String(baseUrl || '').trim();
+    if (!name || !/^https?:\/\//i.test(baseUrl)) return;
+    const key = name + '|' + baseUrl;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      name, baseUrl,
+      apiKey: String(apiKey || '').trim(),
+      anthropic: /anthropic/i.test(baseUrl) && !/compat|openai/i.test(baseUrl),
+      models: Array.isArray(models) ? models.map((m) => (typeof m === 'string' ? m : m && (m.id || m.name))).filter(Boolean) : [],
+      website: '',
+    });
+  };
+  // universal providers（各形态键兼容）
+  for (const [k, v] of Object.entries(raw)) {
+    if (/universal/i.test(k) && v && typeof v === 'object') {
+      for (const p of Object.values(v)) {
+        if (p && typeof p === 'object' && p.baseUrl) {
+          const models = p.models ? Object.values(p.models).flat(2) : [];
+          push(p.name, p.baseUrl, p.apiKey, models);
+        }
+      }
+    }
+  }
+  // per-app providers（claude/codex/gemini/opencode…段）
+  for (const [app, section] of Object.entries(raw)) {
+    if (typeof section !== 'object' || !section || !section.providers) continue;
+    for (const p of Object.values(section.providers)) {
+      if (!p || typeof p !== 'object') continue;
+      const env = (p.settingsConfig && p.settingsConfig.env) || {};
+      let baseUrl = env.ANTHROPIC_BASE_URL || env.OPENAI_BASE_URL || '';
+      let apiKey = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY || env.OPENAI_API_KEY || '';
+      if (!baseUrl && p.settingsConfig && typeof p.settingsConfig.config === 'string') {
+        const m = p.settingsConfig.config.match(/base_url\s*=\s*"([^"]+)"/);
+        if (m) baseUrl = m[1];
+        const k2 = p.settingsConfig.auth && (p.settingsConfig.auth.OPENAI_API_KEY || '');
+        if (k2) apiKey = apiKey || k2;
+      }
+      if (!baseUrl && p.settingsConfig && typeof p.settingsConfig.config === 'object' && p.settingsConfig.config) {
+        baseUrl = p.settingsConfig.config.base_url || '';
+      }
+      push(p.name || app, baseUrl, apiKey, []);
+    }
+  }
+  return { ok: true, file: CCS_FILE, providers: out };
+}
+
+// 批量导入：items = ccSwitchScan().providers 子集；anthropic 原生端点标记并跳过写入（WorkBuddy 仅消费 OpenAI 兼容）
+function importCcSwitch(items) {
+  if (!Array.isArray(items) || !items.length) return { ok: false, error: '未选择要导入的供应商' };
+  const results = [];
+  let okN = 0, skipN = 0;
+  for (const it of items.slice(0, 20)) {
+    if (!it || it.anthropic || !it.baseUrl) { skipN++; results.push({ name: it && it.name, skipped: true, reason: it && it.anthropic ? 'Anthropic 原生端点（WorkBuddy 仅支持 OpenAI 兼容）' : '缺少 Base URL' }); continue; }
+    const r = addProvider({
+      name: it.name,
+      baseUrl: it.baseUrl,
+      apiKey: it.apiKey || '',
+      models: (it.models && it.models.length ? it.models : [it.name]),
+      supportsImages: false, supportsReasoning: true, supportsToolCall: true,
+    });
+    results.push({ name: it.name, ok: r.ok, error: r.error, written: r.written });
+    if (r.ok) okN++;
+  }
+  log('models', `CC Switch 导入：成功 ${okN} · 跳过 ${skipN}`);
+  return { ok: okN > 0, imported: okN, skipped: skipN, results };
+}
+
+module.exports = { list, addProvider, removeProvider, fetchModels, testProvider, managedRead, managedWrite, ccSwitchScan, importCcSwitch };

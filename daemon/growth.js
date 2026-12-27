@@ -10,6 +10,10 @@ const keyring = require('./keyring.js');
 
 const STREAK_ENDPOINTS = ['/v2/activity/growth/streak', '/activity/growth/streak'];
 const TASKS_ENDPOINTS = ['/v2/activity/growth/tasks', '/activity/growth/tasks'];
+// 领奖端点（2026-12-27 从官方 growth SPA bundle 反查 + 活体验证；任务领奖为路径参数式）
+const CLAIM_ENDPOINTS = ['/activity/growth/tasks/${code}/claim', '/v2/activity/growth/tasks/${code}/claim'];
+const REDEEM_ENDPOINTS = ['/activity/growth/redeem', '/v2/activity/growth/redeem'];
+const MAKEUP_ENDPOINTS = ['/activity/growth/makeup-cards/use', '/v2/activity/growth/makeup-cards/use'];
 const TTL_MS = 5 * 60 * 1000;
 
 const cache = new Map(); // uid → { streak, tasks, at }
@@ -111,4 +115,58 @@ async function fetchGrowth(uid, { refresh = false } = {}) {
   return { ...out, cached: false };
 }
 
-module.exports = { fetchGrowth };
+// 写操作辅助（领奖/兑换/补签）：双前缀兜底，返回首个 code===0 的结果
+async function officialPost(token, host, endpoints, body) {
+  let last = '';
+  for (const endpoint of endpoints) {
+    try {
+      const r = await fetch(host + endpoint, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body || {}),
+        signal: AbortSignal.timeout(15000),
+      });
+      let j = null; try { j = await r.json(); } catch (_) {}
+      if (r.ok && j && j.code === 0) return { ok: true, data: j.data ?? null };
+      if (r.status === 401) { const e = new Error('令牌失效'); e.code = 'auth_failed'; throw e; }
+      last = (j && (j.msg || j.message)) ? String(j.msg || j.message) : `HTTP ${r.status}`;
+      // 业务性拒绝（如「task not completed」）说明端点正确，无需再试下一前缀
+      if (j && j.code !== undefined && j.code !== 0) return { ok: false, error: last };
+    } catch (e) {
+      if (e.code === 'auth_failed') throw e;
+      last = e.message;
+    }
+  }
+  return { ok: false, error: last || '请求失败' };
+}
+
+async function growthWrite(uid, endpointsBuilder, bodyBuilder) {
+  const token = await keyring.validTokenForUid(uid);
+  if (!token) return { uid, ok: false, error: '无可用令牌' };
+  const host = keyring.jwtHost(token) || 'https://www.codebuddy.cn';
+  try {
+    const r = await officialPost(token, host, endpointsBuilder(), bodyBuilder());
+    return { uid, ...r };
+  } catch (e) {
+    return { uid, ok: false, error: e.message };
+  }
+}
+
+// 任务领奖：POST /activity/growth/tasks/{code}/claim
+function claimTask(uid, taskCode) {
+  const code = encodeURIComponent(String(taskCode || ''));
+  return growthWrite(uid, () => CLAIM_ENDPOINTS.map((e) => e.replace('${code}', code)), () => ({}));
+}
+
+// 连续活跃档位兑换：POST /activity/growth/redeem {tier, client_token}（client_token 幂等键）
+function redeemTier(uid, tier) {
+  const clientToken = require('node:crypto').randomUUID();
+  return growthWrite(uid, () => REDEEM_ENDPOINTS, () => ({ tier: String(tier), client_token: clientToken }));
+}
+
+// 补签卡使用：POST /activity/growth/makeup-cards/use {target_date}
+function useMakeupCard(uid, targetDate) {
+  return growthWrite(uid, () => MAKEUP_ENDPOINTS, () => ({ target_date: String(targetDate) }));
+}
+
+module.exports = { fetchGrowth, claimTask, redeemTier, useMakeupCard };

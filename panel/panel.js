@@ -645,9 +645,17 @@ function renderDetail(uid) {
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-d-enable').addEventListener('click', function(){
-    api('/api/accounts/flags', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:uid, enabled:a.enabled === false }) })
-      .then(function(){ toast(a.enabled === false ? '已启用' : '已停用', true); refresh(); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
+    var doSet = function(){
+      api('/api/accounts/flags', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:uid, enabled:a.enabled === false }) })
+        .then(function(){ toast(a.enabled === false ? '已启用' : '已停用', true); refresh(); if (state.detailUid === uid) renderDetail(uid); })
+        .catch(function(e){ toast('失败：' + e.message, false); });
+    };
+    if (a.enabled === false) return doSet(); // 启用无需确认
+    var m = openModal('停用账号「' + esc(a.nickname) + '」',
+      '<div class="hint">停用后调度器跳过该账号（不巡签、不参与调度），备份保留；随时可在此重新启用。</div>',
+      '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-dis-go" style="background:var(--wo)">确认停用</button>');
+    m.querySelector('[data-x]').addEventListener('click', closeModal);
+    m.querySelector('#wd-dis-go').addEventListener('click', function(){ closeModal(); doSet(); });
   });
   var del = q('#wd-d-del');
   if (del) del.addEventListener('click', function(){
@@ -881,7 +889,10 @@ function renderSettings() {
     '<div class="setrow"><span class="k">巡签节奏 <span class="d">自动签到与健康巡检的拍间隔</span></span><span class="ctl"><select id="wd-s-tick">' +
       [3,5,10,15,30,60].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.tickMinutes) === v ? ' selected' : '') + '>每 ' + v + ' 分钟</option>'; }).join('') + '</select></span></div>' +
     '<div class="setrow"><span class="k">签到门控 <span class="d">当日到点后才开签（本地时区）</span></span><span class="ctl"><input id="wd-s-gate" placeholder="HH:MM" value="' + esc(String(cfg.checkinAfter || '')) + '" style="width:76px"></span></div>' +
-    '<div class="setrow"><span class="k">会话保留条数 <span class="s2 d">切换时复制到目标账号的会话上限</span></span><span class="ctl"><select id="wd-s-keep">' +
+    '<div class="setrow"><span class="k">自动切号 <span class="d">当前账号失效/积分耗尽时自动切到最优健康账号（会话保留+完整切换链；sticky 账号不会被替换）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-asw">' + (cfg.autoSwitch ? '已开启（默认关）' : '已关闭（默认关）') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">切号冷却 <span class="d">两次自动切号的最小间隔</span></span><span class="ctl"><select id="wd-s-aswcd">' +
+      [60, 300, 900, 1800].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.autoSwitchCooldownSec) === v ? ' selected' : '') + '>' + (v >= 60 ? (v / 60) + ' 分钟' : v + ' 秒') + '</option>'; }).join('') + '</select></span></div>' +
+        '<div class="setrow"><span class="k">会话保留条数 <span class="s2 d">切换时复制到目标账号的会话上限</span></span><span class="ctl"><select id="wd-s-keep">' +
       [10,30,50,100].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.keepLimit) === v ? ' selected' : '') + '>' + v + ' 条</option>'; }).join('') + '</select></span></div>' +
     '</div>';
   // -- 客户端 --
@@ -929,6 +940,16 @@ function renderSettings() {
     if (v && !/^\d{1,2}:\d{2}$/.test(v)) { toast('格式应为 HH:MM', false); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ checkinAfter: v }) })
       .then(function(r){ state.settings.config = r.config; toast('签到门控已保存', true); })
+      .catch(function(e){ toast('失败：' + e.message, false); });
+  });
+  q('#wd-s-asw').addEventListener('click', function(){
+    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoSwitch: !cfg.autoSwitch }) })
+      .then(function(r){ state.settings.config = r.config; toast(r.config.autoSwitch ? '自动切号已开启' : '自动切号已关闭', true); renderSettings(); })
+      .catch(function(e){ toast('失败：' + e.message, false); });
+  });
+  q('#wd-s-aswcd').addEventListener('change', function(){
+    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoSwitchCooldownSec: Number(this.value) }) })
+      .then(function(r){ state.settings.config = r.config; toast('切号冷却已更新', true); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-keep').addEventListener('change', function(){
@@ -1080,8 +1101,10 @@ function renderGrowth() {
     } else if (st.error) { sub.push('<span class="errc">' + esc(st.error) + '</span>'); }
     if (tk.total != null) {
       sub.push('任务 <b class="num">' + esc(String(tk.completed || 0)) + '/' + esc(String(tk.total)) + '</b>');
-      if (tk.claimable > 0) sub.push('<span class="tag t-ok" style="line-height:15px">可领 ' + esc(String(tk.claimable)) + '</span>');
+      if (tk.claimable > 0) sub.push('<button class="btn ghost" data-gclaim="' + esc(a.uid) + '" style="color:var(--wg-t);font-weight:600">领取 ' + esc(String(tk.claimable)) + '</button>');
     }
+    var tiers = (st.tiers || []).filter(function(t){ return t.status && t.status !== 'locked' && t.status !== 'claimed'; });
+    if (tiers.length) sub.push('<button class="btn ghost" data-gredeem="' + esc(a.uid) + '" data-tier="' + esc(String(tiers[0].tier)) + '" style="color:var(--wo-t);font-weight:600">兑换 ' + esc(String(tiers[0].tier)) + ' 档</button>');
     var ck = a.checkin || {};
     var ckTag = ck.ok ? '<span class="tag t-ok">' + (ck.skipped ? '已签' : '签到 +' + esc(String(ck.reward != null ? ck.reward : 0))) + '</span>'
                       : '<span class="tag t-err" data-tip="' + esc(ck.reason) + '">未签</span>';
@@ -1098,6 +1121,39 @@ function renderGrowth() {
   if (b) b.addEventListener('click', function(){
     b.disabled = true; b.textContent = '刷新中…';
     loadGrowth(true).then(function(){ state.growth && renderGrowth(); });
+  });
+  bodyEl.querySelectorAll('[data-gclaim]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var uid = btn.dataset.gclaim;
+      var acc = (d.accounts || []).filter(function(x){ return x.uid === uid; })[0];
+      var codes = ((((acc || {}).tasks || {}).items) || []).filter(function(t){ return t.claimable; }).map(function(t){ return t.code; });
+      if (!codes.length) { toast('没有可领奖励', false); return; }
+      btn.disabled = true; btn.textContent = '领取中…';
+      var done = 0, okN = 0; var errs = [];
+      var next = function(){
+        if (done >= codes.length) {
+          toast('领取完成：成功 ' + okN + '/' + codes.length + (errs.length ? ' · ' + errs[0] : ''), okN > 0);
+          loadGrowth(true).then(function(){ if (state.tab === 'growth') renderGrowth(); });
+          return;
+        }
+        api('/api/growth/claim', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:uid, code:codes[done] }) })
+          .then(function(r){ done++; if (r.ok) okN++; else errs.push(r.error || '失败'); next(); })
+          .catch(function(e){ done++; errs.push(e.message); next(); });
+      };
+      next();
+    });
+  });
+  bodyEl.querySelectorAll('[data-gredeem]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      btn.disabled = true; btn.textContent = '兑换中…';
+      api('/api/growth/redeem', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:btn.dataset.gredeem, tier:btn.dataset.tier }) })
+        .then(function(r){
+          btn.disabled = false;
+          toast(r.ok ? '档位奖励已兑换 ✓' : '兑换失败：' + (r.error || '未知'), r.ok);
+          loadGrowth(true).then(function(){ if (state.tab === 'growth') renderGrowth(); });
+        })
+        .catch(function(e){ btn.disabled = false; toast('兑换失败：' + e.message, false); });
+    });
   });
 }
 
@@ -1135,12 +1191,14 @@ function renderModels() {
   bodyEl.innerHTML =
     '<div class="sec-h"><span class="sec-t">供应商 <b class="num">' + esc(String(provs.length)) + '</b></span><i class="sep"></i>' +
     '<span class="sec-t">模型 <b class="num">' + esc(String(provs.reduce(function(n, p){ return n + (p.models || []).length; }, 0))) + '</b></span>' +
-    '<span class="sec-a"><button class="btn ghost" id="wd-p-add">' + ICONS.plus + ' 新增供应商</button></span></div>' +
+    '<span class="sec-a"><button class="btn ghost" id="wd-p-ccs">CC Switch</button><button class="btn ghost" id="wd-p-add">' + ICONS.plus + ' 新增供应商</button></span></div>' +
     (rows || '<div class="hint" style="margin:2px 2px 12px">尚未添加自定义供应商。填 Base URL 与 API 密钥 → 「获取模型」拉列表 → 保存写入官方 models.json（<b>重启 WorkBuddy 后</b>在模型列表可见）。</div>') +
     (rows ? '<div style="height:10px"></div>' : '') + official;
 
   var add = bodyEl.querySelector('#wd-p-add');
   if (add) add.addEventListener('click', function(){ providerModal(null); });
+  var ccs = bodyEl.querySelector('#wd-p-ccs');
+  if (ccs) ccs.addEventListener('click', ccSwitchFlow);
   var tg = bodyEl.querySelector('#wd-official-toggle');
   if (tg) tg.addEventListener('click', function(){ state.officialOpen = !state.officialOpen; renderModels(); });
   bodyEl.querySelectorAll('[data-ptest]').forEach(function(btn){
@@ -1254,6 +1312,47 @@ function providerModal(p) {
         setTimeout(function(){ closeModal(); if (state.tab === 'models') renderModels(); }, 900);
       })
       .catch(function(e){ btn.disabled = false; stEl.innerHTML = '<span class="errc">✗ ' + esc(e.message) + '</span>'; });
+  });
+}
+
+// CC Switch 供应商导入（扫描 ~/.cc-switch/config.json → 勾选 → 批量导入）
+function ccSwitchFlow() {
+  var m = openModal('从 CC Switch 导入',
+    '<div class="hint" style="margin-bottom:10px">扫描 <b>~/.cc-switch/config.json</b> 中的供应商（Claude/Codex/统一供应商）。Anthropic 原生端点将被跳过——WorkBuddy 仅支持 OpenAI 兼容端点。</div>' +
+    '<div id="wd-ccs-list" class="hint"><span class="spin"></span> 扫描中…</div>',
+    '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-ccs-go" disabled>导入所选</button>');
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  var scan = null;
+  var render = function(){
+    var box = m.querySelector('#wd-ccs-list');
+    if (!scan.ok) { box.innerHTML = '<span class="errc">' + esc(scan.error) + '</span>'; return; }
+    if (!scan.providers.length) { box.innerHTML = '<span class="hint">配置里没有可用供应商</span>'; return; }
+    box.innerHTML = scan.providers.map(function(p, i){
+      var note = p.anthropic ? ' <span class="tag t-gray">Anthropic 原生·跳过</span>' : '';
+      var modelsTxt = (p.models && p.models.length) ? ' · ' + esc(String(p.models.length)) + ' 模型' : '';
+      return '<label style="display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:12px;border-bottom:1px solid var(--wline2)">' +
+        '<input type="checkbox" data-ccs="' + i + '"' + (p.anthropic ? ' disabled' : ' checked') + '>' +
+        '<span style="flex:1;min-width:0"><b>' + esc(p.name) + '</b>' + note +
+        '<span class="num" style="display:block;font-size:10.5px;color:var(--wt3)">' + esc(String(p.baseUrl).slice(0, 44)) + modelsTxt + '</span></span></label>';
+    }).join('');
+    m.querySelector('#wd-ccs-go').disabled = false;
+  };
+  api('/api/models/ccswitch').then(function(r){ scan = r; render(); }).catch(function(e){ scan = { ok:false, error:e.message }; render(); });
+  m.querySelector('#wd-ccs-go').addEventListener('click', function(){
+    var picks = [];
+    m.querySelectorAll('[data-ccs]:checked').forEach(function(c){ picks.push(scan.providers[Number(c.dataset.ccs)]); });
+    if (!picks.length) { toast('未选择任何供应商', false); return; }
+    var go = m.querySelector('#wd-ccs-go'); go.disabled = true; go.textContent = '导入中…';
+    api('/api/models/ccswitch/import', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ items:picks }) })
+      .then(function(r){
+        var okN = r.imported || 0;
+        st2toast(okN > 0);
+        function st2toast(ok){ toast('CC Switch 导入：成功 ' + okN + ' · 跳过 ' + (r.skipped || 0) + '（重启 WorkBuddy 后可见）', ok); }
+        state.models = null;
+        m.querySelector('.bf').innerHTML = '<button class="btn pri" data-done>完成</button>';
+        m.querySelector('[data-done]').addEventListener('click', function(){ closeModal(); if (state.tab === 'models') renderModels(); });
+      })
+      .catch(function(e){ go.disabled = false; go.textContent = '导入所选'; toast('导入失败：' + e.message, false); });
   });
 }
 

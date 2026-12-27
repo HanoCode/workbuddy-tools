@@ -234,6 +234,22 @@ const handlers = {
     const uids = pool.listAccounts().filter((a) => a.enabled && !a.missing).map((a) => a.uid);
     return { ok: true, results: await health.checkAll(uids) };
   },
+  // ---- 成长领奖（任务领取 / 档位兑换 / 补签卡） ----
+  async growthClaim(patch) {
+    const id = patch && patch.id, code = patch && patch.code;
+    if (!id || !code) return { ok: false, error: '缺少账号或任务 code' };
+    return growth.claimTask(String(id), String(code));
+  },
+  async growthRedeem(patch) {
+    const id = patch && patch.id, tier = patch && patch.tier;
+    if (!id || !tier) return { ok: false, error: '缺少账号或档位' };
+    return growth.redeemTier(String(id), String(tier));
+  },
+  async growthMakeup(patch) {
+    const id = patch && patch.id, date = patch && patch.date;
+    if (!id || !date) return { ok: false, error: '缺少账号或日期' };
+    return growth.useMakeupCard(String(id), String(date));
+  },
   async growthAll(refresh) {
     const list = pool.listAccounts();
     const accounts = list.filter((a) => a.enabled && !a.missing);
@@ -272,7 +288,7 @@ const handlers = {
   // ---- 配置（设置 Tab 数据面；白名单键） ----
   configGet() { return { ok: true, config: scheduler.loadConfig() }; },
   configSet(patch) {
-    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter'];
+    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec'];
     const p = {};
     for (const k of allowed) if (patch && k in patch) p[k] = patch[k];
     return { ok: true, config: scheduler.saveConfig(p) };
@@ -340,6 +356,8 @@ const handlers = {
   modelsRemove(pid) { return models.removeProvider(String(pid || '')); },
   async modelsTest(patch) { return models.testProvider(patch || {}); },
   async modelsFetch(patch) { return models.fetchModels(patch || {}); },
+  modelsCcSwitchScan() { return models.ccSwitchScan(); },
+  modelsCcSwitchImport(patch) { return models.importCcSwitch((patch || {}).items); },
   // 重启客户端（用于当前账号令牌失效 → 回到登录页重新登录）
   async clientRestart() {
     const { restartClient } = require('./client.js');
@@ -372,6 +390,12 @@ server.on('error', (e) => { log('boot', `端口监听失败: ${e.message}`); pro
 
 // ---- 自动签到调度器（每日自动；面板不设手动签到入口） ----
 scheduler.start();
+// 健康联动自动切号（默认关）：把完整切换链注册给调度器
+scheduler.setAutoSwitcher(async (toUid) => {
+  const r = await handlers.switch(toUid);
+  log('autoswitch', `切到 ${(r && r.nickname) || toUid} · effect=${(r && r.effect) || '?'} ok=${r && r.ok}`);
+  return r;
+});
 
 // ---- 信号处理 ----
 for (const sig of ['SIGINT', 'SIGTERM']) {

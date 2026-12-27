@@ -26,7 +26,12 @@ WorkBuddy 号池管理工具：**账号池 · 会话保留 · 自动签到 · �
 - ✅ **完整控制台（M3）**：`/console` 升级（`/api/summary` 公开只读汇总；调度器操作需本机 token）
 - ✅ **设置 Tab 实装（M3.5）**：自动签到开关 / 巡签节奏（3–60 分钟，运行时生效）/ 签到门控 HH:MM / 会话保留条数（config 白名单读写）；客户端重启与重新注入；关于
 - ✅ **WorkBuddy 家族多实例管理（M3.5）**：内置 workbuddy-cn / codebuddy-cn / workbuddy-ai / codebuddy-ai 注册表（`family.json` 可扩展；端口表避让原版 WorkDaddy AI daemon 的 47833）；面板头部实例切换器（状态点/当前账号，未运行点「管理」自动启动），跨实例数据面经 daemon 代理 `/api/i/<id>/api/*`（目标实例令牌内存转发，防递归禁 family/i）——一个面板管理整个家族
-- 🔜 下一里程碑：连续奖励领取/活跃保活/奖励巡收（领奖端点待确证）、健康联动自动切号（默认关）、CC Switch 导入、令牌静默刷新落盘
+- ✅ **成长领奖（M4）**：端点从官方 growth SPA bundle 反查 + 活体验证确证——任务领取 `POST /activity/growth/tasks/{code}/claim`、档位兑换 `POST /activity/growth/redeem {tier,client_token}`（幂等键）、补签卡 `POST /activity/growth/makeup-cards/use`；成长 Tab 领取/兑换按钮（7d 档兑换已实机兑现验证）
+- ✅ **健康联动自动切号（M4，默认关）**：当前账号失格（令牌失效/积分耗尽）且非 sticky → 冷却防抖（默认 300s）后自动切到最优健康账号（sticky 优先 → 积分降序），执行完整切换链；设置页可开关与调冷却
+- ✅ **CC Switch 导入（M4）**：扫描 `~/.cc-switch/config.json`（universal providers + claude/codex per-app providers），面板勾选批量导入为供应商；Anthropic 原生端点自动跳过（WorkBuddy 仅消费 OpenAI 兼容）
+- ✅ **控制台扩展页（M4）**：总览/账号池/成长/模型/自动化 五页签；数据页与操作需本机 token（localStorage）
+- ✅ **停用二次确认（M4）**：详情页停用账号需确认弹窗（启用无需）
+- 🔜 下一里程碑：活跃保活（云端会话激活刷活跃）、奖励巡收（Buddy 旅行/盲盒到期领取）、可领任务自动接取
 
 ### ⚠️ 重要：WorkBuddy 5.14.1 的面板限制（实测）
 
