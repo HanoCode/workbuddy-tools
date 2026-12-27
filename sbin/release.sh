@@ -44,7 +44,7 @@ NOTES="$DIR/dist/RELEASE-NOTES-$VERSION.md"
 } > "$NOTES"
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --notes-file "$NOTES"
-  echo "✓ Release 已发布: $TAG（${#ASSETS[@]} 个资产）"
+  echo "✓ Release 已发布: ${TAG}（${#ASSETS[@]} 个资产）"
 else
   echo "（未检测到 gh CLI 或未登录）手动发布："
   echo "  git push origin $TAG"
