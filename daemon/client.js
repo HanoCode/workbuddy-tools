@@ -35,7 +35,7 @@ function running(bin) {
         { timeout: 8000, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       return /\d/.test(String(out || ''));
     }
-    require('node:child_process').execFileSync(IS_MAC ? 'pgrep' : 'pgrep', ['-f', bin], { timeout: 5000, stdio: 'ignore' });
+    require('node:child_process').execFileSync('pgrep', ['-f', bin], { timeout: 5000, stdio: 'ignore' }); // 两分支同为 pgrep，去掉死三元
     return true;
   } catch (_) { return false; }
 }

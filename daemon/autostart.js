@@ -2,7 +2,7 @@
 // autostart.js —— 开机自启（登录后自动拉起 watchdog → daemon）。
 // macOS：~/Library/LaunchAgents/com.workdaddy.lite.<profile>.plist（RunAtLoad；KeepAlive 交给 watchdog）
 // Linux：~/.config/systemd/user/workdaddy-lite-<profile>.service
-// Windows：返回不支持（可用任务计划程序手工建，参考实现不写注册表）。
+// Windows：schtasks 计划任务（ONLOGON，cmd /c 注入环境变量后启动 watchdog；不写注册表）。
 // 安全边界：只写用户级自启项；plist 用绝对路径调用仓库内 watchdog.js；禁用即卸载并删文件。
 const fs = require('node:fs');
 const path = require('node:path');
@@ -34,7 +34,6 @@ function envPairs() {
   const keys = ['WD_DATA_DIR', 'WD_AUTH_FILE', 'WD_APP_BIN', 'WD_WB_ROOT', 'WBSWITCH_PORT', 'WBSWITCH_CDP_PORT', 'WD_BOOT_CLIENT'];
   const out = {};
   for (const k of keys) if (process.env[k]) out[k] = process.env[k];
-  if (!out.PATH) out.PATH = '/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin';
   return out;
 }
 function xmlEscape(s) { return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
@@ -71,15 +70,16 @@ ${envXml}
 }
 
 function unitContent() {
-  const envs = Object.entries(envPairs()).map(([k, v]) => `Environment=${k}=${v}`).join('\n');
+  // 全部加引号：repo / 数据目录路径含空格时 systemd 的无引号值会被按空白拆分
+  const envs = Object.entries(envPairs()).map(([k, v]) => `Environment="${k}=${v}"`).join('\n');
   return `[Unit]
 Description=WorkBuddy Tools watchdog (${profileKey()})
 After=graphical-session.target
 
 [Service]
 Type=simple
-WorkingDirectory=${REPO}
-ExecStart=${process.execPath} ${WATCHDOG}
+WorkingDirectory="${REPO}"
+ExecStart="${process.execPath}" "${WATCHDOG}"
 Restart=on-failure
 RestartSec=3
 ${envs}

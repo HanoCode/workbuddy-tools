@@ -51,11 +51,10 @@ var CSS = [
 '#wd-root[data-theme=dark] .fab{box-shadow:inset 0 2px 0 rgba(255,255,255,.32),0 8px 16px rgba(0,0,0,.55),0 0 0 1.5px rgba(255,255,255,.26)}',
 '#wd-root .fab:hover{transform:translateY(-1px) scale(1.05)}',
 '#wd-root .fab:active{transform:translateY(0) scale(.98)}',
-'#wd-root .fab .fa-a{position:absolute;left:50%;top:-9px;width:4px;height:12px;border-radius:4px;background:#111;transform:translateX(-50%)}',
-'#wd-root .fab .fa-d{position:absolute;left:50%;top:-14px;width:8px;height:8px;border-radius:50%;background:#111;transform:translateX(-50%)}',
-'#wd-root .fab .fa-face{display:flex;align-items:center;gap:8px;height:14px}',
-'#wd-root .fab .eye{width:8px;height:12px;border-radius:4px;background:#fff;animation:wdblink 7s infinite}',
-'#wd-root .fab:hover .eye{transform:scale(1.18)}',
+// 新 logo（2026-12-28）：「双卡叠切」——前卡带眨眼双目（吉祥物延续），后卡 ghost 表达号池/多账号切换
+'#wd-root .fab svg{width:34px;height:26px;display:block}',
+'#wd-root .fab .eye{transform-box:fill-box;transform-origin:center;animation:wdblink 7s infinite}',
+'#wd-root .fab:hover .eye{transform:scale(1.15)}',
 '@keyframes wdblink{0%,43%,47%,100%{transform:scaleY(1)}45%{transform:scaleY(.15)}}',
 '@media (prefers-reduced-motion:reduce){#wd-root .fab .eye{animation:none}}',
 '#wd-root .panel{position:fixed;right:18px;bottom:68px;width:540px;max-width:calc(100vw - 36px);height:min(560px,calc(100vh - 96px));display:flex;flex-direction:column;',
@@ -64,9 +63,9 @@ var CSS = [
 '#wd-root .panel.hide{display:none}',
 '@keyframes wdpop{from{opacity:.6;transform:scale(.97) translateY(5px)}}',
 '#wd-root .ph{height:42px;flex:none;display:flex;align-items:center;gap:8px;padding:0 9px 0 12px;border-bottom:1px solid var(--wline2)}',
-'#wd-root .bmark{width:22px;height:22px;border-radius:7px;background:#111;display:flex;align-items:center;justify-content:center;gap:3px;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}',
+'#wd-root .bmark{width:22px;height:22px;border-radius:7px;background:#111;display:flex;align-items:center;justify-content:center;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}',
 '#wd-root[data-theme=dark] .bmark{box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 1.5px rgba(255,255,255,.22)}',
-'#wd-root .bmark i{width:4px;height:7px;border-radius:2px;background:#fff}',
+'#wd-root .bmark svg{width:16px;height:13px;display:block}',
 '#wd-root .bname{font-size:14px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}',
 '#wd-root .pstat{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--wt2);background:var(--wsoft);border-radius:999px;padding:2px 8px;white-space:nowrap}',
 '#wd-root .pstat i{width:6px;height:6px;border-radius:50%;background:var(--wg);flex:none}',
@@ -227,6 +226,40 @@ var CSS = [
 // 自绘悬停提示（data-tip）：原生 title 在客户端里延迟大且部分场景不显示；fixed 定位挂 root 下不被面板 overflow 裁剪
 '#wd-root .wdtip{position:fixed;z-index:2147483900;display:none;pointer-events:none;background:rgba(24,24,26,.94);color:#fff;font-size:11px;font-weight:500;line-height:1.35;padding:6px 9px;border-radius:7px;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.28);opacity:0;transition:opacity .12s ease}',
 '#wd-root[data-theme=dark] .wdtip{background:rgba(70,70,74,.96);border:1px solid rgba(255,255,255,.13)}',
+// 授权/激活卡（只在未激活且构建启用激活门时出现；激活后仅设置页留状态卡）
+'#wd-root .lic{position:relative;background:var(--wcard);border:1px solid var(--wline2);border-radius:12px;padding:11px 12px;margin-bottom:8px}',
+'#wd-root .lic .licx{position:absolute;top:7px;right:7px}',
+'#wd-root .lic-h{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--wtext)}',
+'#wd-root .lic-h .lk{width:14px;height:14px;flex:none;color:var(--wo-t)}',
+'#wd-root .lic-body{display:flex;gap:10px;margin-top:9px}',
+'#wd-root .lic-qr{width:110px;height:110px;flex:none;background:#fff;border-radius:10px;padding:5px;border:1px solid var(--wline2)}',
+'#wd-root .lic-steps{flex:1;min-width:0;font-size:11.5px;color:var(--wt2);line-height:1.6}',
+'#wd-root .lic-steps b{color:var(--wtext)}',
+'#wd-root .lic-steps .n{display:inline-flex;width:15px;height:15px;border-radius:50%;background:var(--wsoft);color:var(--wt2);font-size:10px;font-weight:600;align-items:center;justify-content:center;margin-right:4px;flex:none}',
+'#wd-root .lic-steps .st{display:flex;align-items:flex-start;margin-bottom:3px}',
+'#wd-root .lic-go{display:flex;gap:6px;margin-top:8px}',
+'#wd-root .lic-inp{flex:1;min-width:0;padding:7px 9px;border:1px solid var(--wline2);border-radius:9px;background:var(--wsoft);color:var(--wtext);font-size:11.5px;outline:none}',
+'#wd-root .lic-inp:focus{border-color:rgba(0,122,255,.45);background:var(--wcard)}',
+'#wd-root .lic-err{margin-top:6px;font-size:11px;color:var(--wr-t);word-break:break-all}',
+'#wd-root .lic-bar{display:flex;align-items:center;gap:6px;background:var(--wcard);border:1px dashed var(--wline2);border-radius:10px;padding:7px 10px;margin-bottom:8px;font-size:11.5px;color:var(--wt2);cursor:pointer}',
+'#wd-root .lic-bar .lk{width:12px;height:12px;flex:none;color:var(--wo-t)}',
+'#wd-root .prochip{display:inline-flex;align-items:center;gap:3px;font-size:10px;font-weight:600;color:var(--wo-t);background:var(--wo-weak);border-radius:6px;padding:1.5px 6px;line-height:15px;white-space:nowrap;vertical-align:1px;margin-left:5px}',
+'#wd-root .prochip svg{width:9.5px;height:9.5px}',
+// 模型页：预设芯片 / 模型勾选芯片 / 厂商登录授权码（providerModal、oauthVendorModal）
+'#wd-root .preset-grid{display:flex;flex-wrap:wrap;gap:5px;margin:2px 0 10px}',
+'#wd-root .pchip{font-size:11px;padding:4px 9px;border:1px solid var(--wline2);border-radius:8px;background:var(--wsoft);cursor:pointer;color:var(--wtext);white-space:nowrap}',
+'#wd-root .pchip:hover{border-color:rgba(0,122,255,.45);background:var(--wda-weak)}',
+'#wd-root .pchip.on{background:var(--wda-weak);border-color:rgba(0,122,255,.5);color:var(--wda-text);font-weight:600}',
+'#wd-root .mbox{max-height:150px;overflow-y:auto;border:1px solid var(--wline2);border-radius:9px;padding:6px 8px;margin-top:6px;display:flex;flex-wrap:wrap;gap:4px;background:var(--wsoft)}',
+'#wd-root .mchip{display:inline-flex;align-items:center;gap:4px;font-size:11px;padding:2.5px 8px;border-radius:7px;border:1px solid var(--wline2);background:var(--wcard);cursor:pointer;max-width:100%}',
+'#wd-root .mchip.on{border-color:rgba(0,122,255,.5);background:var(--wda-weak);color:var(--wda-text)}',
+'#wd-root .mchip span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:180px}',
+'#wd-root .ucode{font:600 22px/1.3 ui-monospace,SFMono-Regular,Menlo,monospace;letter-spacing:.28em;text-align:center;padding:12px 8px;margin:8px 0;background:var(--wfill);border-radius:10px;user-select:all}',
+'#wd-root .vgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:6px;max-height:196px;overflow-y:auto;padding:1px}',
+'#wd-root .vtile{display:flex;flex-direction:column;gap:3px;align-items:flex-start;padding:8px 9px;border:1px solid var(--wline2);border-radius:9px;background:var(--wsoft);cursor:pointer;font-size:11.5px;min-width:0}',
+'#wd-root .vtile:hover{border-color:rgba(0,122,255,.45)}',
+'#wd-root .vtile.on{border-color:rgba(0,122,255,.6);background:var(--wda-weak);box-shadow:inset 0 0 0 1px rgba(0,122,255,.35)}',
+'#wd-root .vtile b{font-size:11.5px;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
 ].join('\n');
 
 /* ---------------- DOM ---------------- */
@@ -260,6 +293,14 @@ var ICONS = {
 };
 var INVITE_URL = 'https://www.workbuddy.cn/events/invite?inviteCode=fntjcqbnstn4';
 ICONS.gift = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11.5h16v8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19.5v-8Z"/><path d="M2.8 8.2A1.2 1.2 0 0 1 4 7h16a1.2 1.2 0 0 1 1.2 1.2v1.6A1.2 1.2 0 0 1 20 11H4a1.2 1.2 0 0 1-1.2-1.2V8.2Z"/><path d="M12 7v14"/><path d="M12 7c-2.1 0-4.6-.5-4.6-2.4 0-1.5 1.5-2.2 2.6-1.7 1.2.6 2 2.2 2 4.1Z"/><path d="M12 7c2.1 0 4.6-.5 4.6-2.4 0-1.5-1.5-2.2-2.6-1.7C12.8 3.5 12 5.1 12 7Z"/></svg>';
+ICONS.key = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="14" r="4"/><path d="m11 11 8.5-8.5M16.5 5.5 19 8M13.5 8.5 16 11"/></svg>';
+ICONS.lock = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>';
+// Pro 锁标（内联 SVG：客户端 Chromium 会把 ✦/🔒 等特殊字形回退成超大字，图标一律 SVG）
+var PROCHIP = '<span class="prochip">' + ICONS.lock + 'Pro</span>';
+var PUB_NAME = '科技毒瘤君';
+var LIC_KEYWORD = 'WD';
+// 公众号二维码（33×33 模块，内联 SVG；由 scripts 层从公众号卡片解码重编码，改码需同步更新）
+var LIC_QR_SVG = '<svg viewBox="-2 -2 37 37" width="100%" height="100%" shape-rendering="crispEdges" aria-label="科技毒瘤君公众号二维码"><rect x="-2" y="-2" width="37" height="37" fill="#fff"/><path d="M0 0h7v1h-7zM9 0h1v1h-1zM13 0h2v1h-2zM17 0h1v1h-1zM19 0h2v1h-2zM23 0h2v1h-2zM26 0h7v1h-7zM0 1h1v1h-1zM6 1h1v1h-1zM10 1h2v1h-2zM13 1h5v1h-5zM20 1h2v1h-2zM24 1h1v1h-1zM26 1h1v1h-1zM32 1h1v1h-1zM0 2h1v1h-1zM2 2h3v1h-3zM6 2h1v1h-1zM8 2h1v1h-1zM10 2h1v1h-1zM12 2h2v1h-2zM17 2h7v1h-7zM26 2h1v1h-1zM28 2h3v1h-3zM32 2h1v1h-1zM0 3h1v1h-1zM2 3h3v1h-3zM6 3h1v1h-1zM8 3h1v1h-1zM12 3h1v1h-1zM14 3h1v1h-1zM16 3h1v1h-1zM19 3h2v1h-2zM23 3h1v1h-1zM26 3h1v1h-1zM28 3h3v1h-3zM32 3h1v1h-1zM0 4h1v1h-1zM2 4h3v1h-3zM6 4h1v1h-1zM8 4h2v1h-2zM11 4h2v1h-2zM15 4h1v1h-1zM18 4h1v1h-1zM22 4h2v1h-2zM26 4h1v1h-1zM28 4h3v1h-3zM32 4h1v1h-1zM0 5h1v1h-1zM6 5h1v1h-1zM8 5h1v1h-1zM11 5h1v1h-1zM15 5h4v1h-4zM20 5h1v1h-1zM22 5h1v1h-1zM26 5h1v1h-1zM32 5h1v1h-1zM0 6h7v1h-7zM8 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM14 6h1v1h-1zM16 6h1v1h-1zM18 6h1v1h-1zM20 6h1v1h-1zM22 6h1v1h-1zM24 6h1v1h-1zM26 6h7v1h-7zM8 7h1v1h-1zM11 7h2v1h-2zM14 7h2v1h-2zM18 7h1v1h-1zM21 7h1v1h-1zM23 7h2v1h-2zM0 8h1v1h-1zM2 8h5v1h-5zM9 8h4v1h-4zM14 8h2v1h-2zM17 8h2v1h-2zM22 8h1v1h-1zM24 8h1v1h-1zM26 8h5v1h-5zM0 9h1v1h-1zM4 9h2v1h-2zM7 9h1v1h-1zM16 9h1v1h-1zM18 9h2v1h-2zM21 9h3v1h-3zM25 9h2v1h-2zM29 9h2v1h-2zM2 10h1v1h-1zM4 10h1v1h-1zM6 10h1v1h-1zM8 10h1v1h-1zM10 10h2v1h-2zM15 10h2v1h-2zM18 10h1v1h-1zM20 10h3v1h-3zM28 10h1v1h-1zM30 10h2v1h-2zM3 11h3v1h-3zM14 11h2v1h-2zM20 11h3v1h-3zM24 11h1v1h-1zM26 11h1v1h-1zM28 11h3v1h-3zM0 12h4v1h-4zM5 12h2v1h-2zM8 12h3v1h-3zM12 12h1v1h-1zM18 12h2v1h-2zM21 12h1v1h-1zM23 12h1v1h-1zM25 12h1v1h-1zM28 12h2v1h-2zM31 12h1v1h-1zM0 13h1v1h-1zM4 13h2v1h-2zM7 13h1v1h-1zM9 13h1v1h-1zM12 13h1v1h-1zM14 13h4v1h-4zM20 13h2v1h-2zM23 13h2v1h-2zM26 13h1v1h-1zM29 13h4v1h-4zM1 14h3v1h-3zM6 14h1v1h-1zM10 14h1v1h-1zM13 14h2v1h-2zM17 14h1v1h-1zM19 14h1v1h-1zM21 14h1v1h-1zM25 14h1v1h-1zM29 14h3v1h-3zM3 15h1v1h-1zM5 15h1v1h-1zM8 15h1v1h-1zM11 15h1v1h-1zM16 15h1v1h-1zM19 15h4v1h-4zM24 15h3v1h-3zM29 15h2v1h-2zM0 16h2v1h-2zM6 16h1v1h-1zM9 16h2v1h-2zM12 16h1v1h-1zM14 16h1v1h-1zM16 16h2v1h-2zM19 16h1v1h-1zM22 16h4v1h-4zM27 16h2v1h-2zM30 16h1v1h-1zM32 16h1v1h-1zM0 17h2v1h-2zM3 17h1v1h-1zM5 17h1v1h-1zM8 17h2v1h-2zM13 17h1v1h-1zM16 17h5v1h-5zM22 17h2v1h-2zM26 17h2v1h-2zM29 17h3v1h-3zM0 18h1v1h-1zM3 18h1v1h-1zM6 18h2v1h-2zM11 18h1v1h-1zM14 18h4v1h-4zM20 18h1v1h-1zM22 18h1v1h-1zM24 18h1v1h-1zM28 18h1v1h-1zM30 18h2v1h-2zM0 19h1v1h-1zM2 19h2v1h-2zM5 19h1v1h-1zM7 19h4v1h-4zM12 19h2v1h-2zM15 19h1v1h-1zM17 19h4v1h-4zM24 19h2v1h-2zM28 19h4v1h-4zM2 20h1v1h-1zM4 20h1v1h-1zM6 20h3v1h-3zM11 20h2v1h-2zM14 20h3v1h-3zM19 20h5v1h-5zM25 20h1v1h-1zM27 20h1v1h-1zM29 20h1v1h-1zM31 20h1v1h-1zM0 21h2v1h-2zM3 21h3v1h-3zM8 21h1v1h-1zM10 21h2v1h-2zM13 21h3v1h-3zM17 21h2v1h-2zM21 21h1v1h-1zM23 21h2v1h-2zM29 21h1v1h-1zM32 21h1v1h-1zM0 22h1v1h-1zM5 22h2v1h-2zM12 22h1v1h-1zM15 22h2v1h-2zM20 22h2v1h-2zM25 22h1v1h-1zM27 22h1v1h-1zM29 22h1v1h-1zM31 22h1v1h-1zM0 23h1v1h-1zM3 23h1v1h-1zM7 23h1v1h-1zM9 23h3v1h-3zM13 23h1v1h-1zM15 23h1v1h-1zM21 23h3v1h-3zM25 23h1v1h-1zM28 23h1v1h-1zM30 23h1v1h-1zM32 23h1v1h-1zM0 24h1v1h-1zM2 24h1v1h-1zM6 24h3v1h-3zM10 24h8v1h-8zM23 24h7v1h-7zM31 24h2v1h-2zM8 25h3v1h-3zM14 25h1v1h-1zM16 25h1v1h-1zM19 25h3v1h-3zM23 25h2v1h-2zM28 25h1v1h-1zM30 25h1v1h-1zM32 25h1v1h-1zM0 26h7v1h-7zM9 26h1v1h-1zM11 26h1v1h-1zM13 26h1v1h-1zM15 26h2v1h-2zM18 26h1v1h-1zM20 26h2v1h-2zM23 26h2v1h-2zM26 26h1v1h-1zM28 26h1v1h-1zM30 26h2v1h-2zM0 27h1v1h-1zM6 27h1v1h-1zM8 27h2v1h-2zM12 27h2v1h-2zM16 27h1v1h-1zM19 27h1v1h-1zM21 27h4v1h-4zM28 27h1v1h-1zM30 27h1v1h-1zM0 28h1v1h-1zM2 28h3v1h-3zM6 28h1v1h-1zM8 28h4v1h-4zM13 28h2v1h-2zM18 28h1v1h-1zM21 28h1v1h-1zM24 28h6v1h-6zM31 28h2v1h-2zM0 29h1v1h-1zM2 29h3v1h-3zM6 29h1v1h-1zM8 29h1v1h-1zM11 29h3v1h-3zM15 29h2v1h-2zM20 29h1v1h-1zM22 29h4v1h-4zM27 29h4v1h-4zM32 29h1v1h-1zM0 30h1v1h-1zM2 30h3v1h-3zM6 30h1v1h-1zM8 30h1v1h-1zM12 30h3v1h-3zM18 30h2v1h-2zM22 30h1v1h-1zM26 30h2v1h-2zM29 30h1v1h-1zM0 31h1v1h-1zM6 31h1v1h-1zM9 31h2v1h-2zM12 31h1v1h-1zM16 31h1v1h-1zM18 31h4v1h-4zM24 31h1v1h-1zM27 31h4v1h-4zM0 32h7v1h-7zM8 32h4v1h-4zM14 32h1v1h-1zM17 32h3v1h-3zM22 32h3v1h-3zM26 32h3v1h-3zM31 32h1v1h-1z" fill="#111"/></svg>';
 
 var TABS = [
   {id:'accounts', name:'账号', icon:ICONS.accounts},
@@ -274,16 +315,27 @@ var TABS = [
 
 var state = { open:false, tab:'accounts', accounts:[], current:null, loaded:false, conn:false,
   keep:null, auto:null, growth:null, models:null, usage:null, system:null, usageDays:7,
-  freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false, viewKey:null,
-  instance:null, family:null, settings:null, instMenuOpen:false };
+  freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false, fqHealAt:0, fqOpen:false, viewKey:null,
+  instance:null, family:null, settings:null, instMenuOpen:false, epoch:0, license:null };
 
 /* ---------------- API ---------------- */
 function apiBase() { return state.instance ? API + '/api/i/' + state.instance : API; } // 面板路径自带前导 /，代理拼为 /api/i/<id>/api/xxx
+// 巡收结果摘要（自动化页「巡收」按钮用；曾被误嵌进 api() 作用域导致 ReferenceError 吞掉真实结果）
+function fmtSweep(r) {
+  var parts = [];
+  if (r.accepted) parts.push('接取 ' + r.accepted);
+  if (r.claimed) parts.push('领取 ' + r.claimed);
+  if (r.redeemed) parts.push('兑换 ' + r.redeemed);
+  if (r.travel) parts.push('旅行 ' + r.travel);
+  if (r.drawn) parts.push('抽奖 ' + r.drawn);
+  var errHint = r.errors && r.errors.length ? ' · 异常 ' + r.errors.length + '：' + r.errors[0] : '';
+  return { msg: (parts.length ? '巡收完成：' + parts.join(' · ') : '巡收完成：暂无可收奖励') + errHint, good: !(r.errors && r.errors.length) };
+}
 function api(path, opts) {
   opts = opts || {};
   return fetch(apiBase() + path, Object.assign({}, opts, {
     headers: Object.assign({'X-WorkDaddy-Token': TOKEN}, (opts.headers||{})),
-  })).then(function(r){ return r.json().then(function(j){ if (!r.ok || j.ok === false) { var e = new Error(j.error || ('HTTP '+r.status)); e.busy = j.busy === true; throw e; } return j; }); });
+  })).then(function(r){ return r.json().then(function(j){ if (!r.ok || j.ok === false) { var e = new Error(j.error || ('HTTP '+r.status)); e.busy = j.busy === true; e.body = j; throw e; } return j; }); });
 }
 function copyText(text) {
   var done = function(){ toast('已复制到剪贴板', true); };
@@ -317,9 +369,20 @@ function detectTheme() {
 
 /* ---------------- 骨架 ---------------- */
 root.innerHTML = '<style>' + CSS + '</style>' +
-  '<button class="fab" id="wd-fab" data-tip="WorkBuddy Tools" aria-label="WorkBuddy Tools，点击打开面板"><span class="fa-a"></span><span class="fa-d"></span><span class="fa-face"><i class="eye"></i><i class="eye"></i></span></button>' +
+  '<button class="fab" id="wd-fab" data-tip="WorkBuddy Tools" aria-label="WorkBuddy Tools，点击打开面板">' +
+    '<svg viewBox="0 0 48 36" fill="none" aria-hidden="true">' +
+      '<rect x="21" y="4" width="21" height="15" rx="5" fill="#fff" opacity=".38"/>' +
+      '<rect x="6" y="12" width="23" height="19" rx="6" fill="#fff"/>' +
+      '<rect class="eye" x="12.5" y="19" width="4.4" height="7" rx="2.2" fill="#111"/>' +
+      '<rect class="eye" x="20" y="19" width="4.4" height="7" rx="2.2" fill="#111"/>' +
+    '</svg></button>' +
   '<div class="panel hide" id="wd-panel">' +
-    '<div class="ph"><span class="bmark"><i></i><i></i></span><span class="bname">WorkBuddy Tools</span>' +
+    '<div class="ph"><span class="bmark"><svg viewBox="0 0 32 28" fill="none" aria-hidden="true">' +
+      '<rect x="14" y="3" width="14" height="10" rx="3.5" fill="#fff" opacity=".38"/>' +
+      '<rect x="4" y="9" width="15" height="13" rx="4" fill="#fff"/>' +
+      '<rect x="8" y="13.5" width="2.8" height="4.6" rx="1.4" fill="#111"/>' +
+      '<rect x="12.6" y="13.5" width="2.8" height="4.6" rx="1.4" fill="#111"/>' +
+    '</svg></span><span class="bname">WorkBuddy Tools</span>' +
       '<button class="ichip" id="wd-inst" data-tip="客户端管理 · 切换实例管理">…' + ICONS.chev + '</button>' +
       '<span class="hbtn"><span class="pstat" id="wd-stat"><i></i><span id="wd-stat-t">连接中…</span></span>' +
       '<button class="ibtn" id="wd-open-console" data-tip="打开完整控制台">' + ICONS.ext + '</button>' +
@@ -351,13 +414,27 @@ root.querySelector('#wd-add-foot').addEventListener('click', function(){ oauthFl
 
 // 邀请好友：复制/打开（事件委托，设置页任意重渲染后仍生效）
 root.addEventListener('click', function(e){
-  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open, #wd-inv-close') : null;
+  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open, #wd-inv-close, #wd-lic-go, #wd-lic-dismiss, #wd-lic-expand, #wd-lic-copydev') : null;
   if (!t) return;
   if (t.id === 'wd-inv-close') {
     try { localStorage.setItem('wd-invite-dismissed', '1'); } catch (e2) {}
     if (state.tab === 'accounts' && !state.detailUid) renderAccounts();
     return;
   }
+  // 激活卡：收起→一条安静入口线；展开→恢复完整卡；激活/复制设备码
+  if (t.id === 'wd-lic-dismiss') {
+    try { localStorage.setItem('wd-license-dismissed', '1'); } catch (e2) {}
+    if (state.tab === 'accounts' && !state.detailUid) renderAccounts();
+    return;
+  }
+  if (t.id === 'wd-lic-expand') {
+    try { localStorage.removeItem('wd-license-dismissed'); } catch (e2) {}
+    if (state.tab === 'accounts' && !state.detailUid) renderAccounts();
+    requestAnimationFrame(focusLicInput);
+    return;
+  }
+  if (t.id === 'wd-lic-copydev') return copyText(state.license && state.license.deviceCode || '');
+  if (t.id === 'wd-lic-go') return activateLicense();
   if (t.id === 'wd-inv-copy') return copyText(INVITE_URL);
   api('/api/open-url', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ url: INVITE_URL }) })
     .then(function(r){ toast(r.ok ? '已在系统浏览器打开邀请页' : (r.error || '打开失败'), r.ok); })
@@ -424,15 +501,42 @@ var refreshTimer = null;
 var retryTimer = null;
 var retryDelay = 0;
 function clearRetry(){ if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; } retryDelay = 0; }
+// 限免快照跨重置点自愈：缓存里含「剩余 0 且重置点刚过」的模型时，超过 60s 自动重拉一次
+// （非 force，吃 daemon 端宽限窗短 TTL；查到恢复后的真实额度后回到正常 30s 节拍）
+function maybeHealFreeQuota() {
+  if (!state.open || !state.freeQuota || state.freeQuota.error || !Array.isArray(state.freeQuota.accounts)) return;
+  var t = Date.now();
+  var stale = state.freeQuota.accounts.some(function(a){
+    return a && a.ok && (a.models || []).some(function(m){ return m && m.remaining <= 0 && m.resetAt && m.resetAt <= t && t - m.resetAt < 10 * 60 * 1000; });
+  });
+  if (!stale) return;
+  var lastAt = state.freeQuota.at || 0;
+  if (t - lastAt < 60000 || t - (state.fqHealAt || 0) < 60000) return;
+  state.fqHealAt = t;
+  loadFreeQuota().then(function(){ if (state.open) renderTab(); });
+}
+
 function refresh() {
-  return api('/api/accounts').then(function(d){
+  // license 状态随轮询轻量同行（旧 daemon 无此端点时回落 null → 视为未启用激活门，UI 不出现）
+  return Promise.all([
+    api('/api/accounts'),
+    api('/api/license/status').catch(function(){ return null; }),
+  ]).then(function(rs){
+    var d = rs[0];
     clearRetry();
+    state.license = rs[1] || null;
     state.accounts = d.accounts || [];
     state.suggestion = d.suggestion || null;
     state.current = d.current || null;
     state.loaded = true; state.conn = true;
     updateConn(true);
-    if (state.open) renderTab();
+    if (state.open) {
+      // 用户正在输入（备注/签到门控等表单）时跳过本拍重绘，避免 30s 轮询清掉未保存内容
+      var ae = document.activeElement;
+      if (ae && bodyEl.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) return;
+      maybeHealFreeQuota();
+      renderTab();
+    }
   }).catch(function(e){
     state.conn = false; updateConn(false);
     // 列表态才整体替换；详情视图保留原内容，仅更新连接徽章
@@ -461,12 +565,13 @@ refresh();
 // 限时免费额度快照（daemon 端 5 分钟缓存；force 才触发真实查询）
 function loadFreeQuota(force) {
   if (state.freeQuotaFlight) return state.freeQuotaFlight;
-  if (!force && state.freeQuota) return Promise.resolve(state.freeQuota);
+  if (!force && state.freeQuota && !state.freeQuota.error) return Promise.resolve(state.freeQuota);
+  var ep = state.epoch;
   state.freeQuotaFlight = (force
     ? api('/api/free-quota/refresh', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{"refresh":true}' })
     : api('/api/free-quota'))
-    .then(function(d){ state.freeQuota = d; state.freeQuotaFlight = null; return d; },
-          function(){ state.freeQuotaFlight = null; return state.freeQuota || null; });
+    .then(function(d){ if (ep !== state.epoch) return null; state.freeQuota = d; state.freeQuotaFlight = null; return d; },
+          function(e){ if (ep !== state.epoch) return null; state.freeQuotaFlight = null; state.freeQuota = { error: (e && e.message) || '加载失败' }; return state.freeQuota; });
   return state.freeQuotaFlight;
 }
 
@@ -475,20 +580,32 @@ function renderTab() {
   tipHide();
   // 仅在视图切换（换 tab / 进详情 / 返回列表）时回到顶部；同视图定时重绘保留滚动位置
   var vk = state.tab + (state.tab === 'accounts' && state.detailUid ? ':' + state.detailUid : '');
-  if (vk !== state.viewKey) { bodyEl.scrollTop = 0; state.viewKey = vk; }
+  var sameView = vk === state.viewKey;
+  if (!sameView) { bodyEl.scrollTop = 0; state.viewKey = vk; }
+  var st0 = sameView ? bodyEl.scrollTop : 0;
   if ((state.tab === 'models' || (state.tab === 'accounts' && !state.detailUid)) && !state.freeQuota && !state.freeQuotaFlight && !state.freeQuotaTried) {
     state.freeQuotaTried = true;
     var fqTab = state.tab;
     loadFreeQuota().then(function(){ if (state.tab === fqTab) renderTab(); });
   }
-  if (state.tab === 'accounts') return state.detailUid ? renderDetail(state.detailUid) : renderAccounts();
-  if (state.tab === 'settings') return renderSettings();
-  if (state.tab === 'keep') return renderKeep();
-  if (state.tab === 'auto') return renderAuto();
-  if (state.tab === 'growth') return renderGrowth();
-  if (state.tab === 'models') return renderModels();
-  if (state.tab === 'usage') return renderUsage();
-  if (state.tab === 'system') return renderSystem();
+  var out;
+  if (state.tab === 'accounts') out = state.detailUid ? renderDetail(state.detailUid) : renderAccounts();
+  else if (state.tab === 'settings') out = renderSettings();
+  else if (state.tab === 'keep') out = renderKeep();
+  else if (state.tab === 'auto') out = renderAuto();
+  else if (state.tab === 'growth') out = renderGrowth();
+  else if (state.tab === 'models') out = renderModels();
+  else if (state.tab === 'usage') out = renderUsage();
+  else if (state.tab === 'system') out = renderSystem();
+  if (sameView) bodyEl.scrollTop = st0; // innerHTML 重建会清滚动位置：同视图重绘后恢复
+  return out;
+}
+// Tab 级加载失败态：错误信息 + 重试按钮（失败不再无限自动重取）
+function renderLoadError(msg, retry) {
+  bodyEl.innerHTML = '<div class="empty">加载失败<br><span class="hint">' + esc(msg || '未知错误') + '</span>' +
+    '<div style="margin-top:10px"><button class="btn ghost" id="wd-retry">重试</button></div></div>';
+  var b = bodyEl.querySelector('#wd-retry');
+  if (b) b.addEventListener('click', function(){ b.disabled = true; b.textContent = '重试中…'; retry(); });
 }
 
 function maskUid(s){
@@ -523,12 +640,20 @@ function earliestReset(models, now){
   });
   return best;
 }
+// 重置点刚过的宽限窗（与 daemon free-quota.js 的 RESET_GRACE_MS 一致）：窗内显示待刷新并可自动重拉
 function resetTag(models, now){
-  var rm = earliestReset(models, now);
-  if (!rm) return '';
-  var rin = fmtResetIn(rm.resetAt, now);
-  if (!rin) return '';
-  return '<span class="tag t-gray" data-tip="' + esc(rm.name + ' 将于 ' + fmtTime(rm.resetAt) + ' 重置（' + rin + '后）') + '">重置 ' + esc(rin) + '</span>';
+  var t = now || Date.now();
+  var rm = earliestReset(models, t);
+  if (rm) {
+    var rin = fmtResetIn(rm.resetAt, t);
+    if (rin) return '<span class="tag t-gray" data-tip="' + esc(rm.name + ' 将于 ' + fmtTime(rm.resetAt) + ' 重置（' + rin + '后）') + '">重置 ' + esc(rin) + '</span>';
+  }
+  // 重置点已过但快照仍显示耗尽：官方侧大概率已恢复，等自动重查（10 分钟窗内）
+  var ex = (models || []).filter(function(m){
+    return m && m.remaining <= 0 && m.resetAt && m.resetAt <= t && t - m.resetAt < 10 * 60 * 1000;
+  }).sort(function(a, b){ return b.resetAt - a.resetAt; })[0];
+  if (ex) return '<span class="tag t-gray" data-tip="' + esc(ex.name + ' 重置点已过（' + fmtTime(ex.resetAt) + '），额度自动刷新中') + '">重置待刷新</span>';
+  return '';
 }
 
 // 积分图标：SF Symbols「sparkles」双星形（主星 + 伴星），暖金随主题；
@@ -557,6 +682,75 @@ function quotaBar(a){
   return '<div class="ac-q"><i class="' + tone + '" style="width:' + pct + '%"></i></div>';
 }
 
+/* ---------------- 授权/激活（纯本地验签；一次激活永久有效，无到期无续期） ---------------- */
+function licLocked() { return !!(state.license && state.license.configured && !state.license.active); }
+function licenseCardHtml() {
+  if (!state.license || !state.license.configured || state.license.active) return '';
+  var dismissed = false;
+  try { dismissed = localStorage.getItem('wd-license-dismissed') === '1'; } catch (e) {}
+  // 已手动收起：只留一条安静的入口线，不弹窗、不阻断（点开即恢复完整卡片）
+  if (dismissed) {
+    return '<div class="lic-bar" id="wd-lic-expand">' + ICONS.lock +
+      '<span style="flex:1">自动化功能未激活（签到/巡收/迁移等手动功能不受影响）</span>' +
+      '<button class="btn sm" style="flex:none">激活</button></div>';
+  }
+  return '<div class="lic">' +
+    '<button class="iconbtn licx" id="wd-lic-dismiss" data-tip="收起（免费功能不受影响）">' + ICONS.x + '</button>' +
+    '<div class="lic-h"><span class="lk">' + ICONS.lock + '</span>激活 WorkBuddy Tools</div>' +
+    '<div class="lic-body">' +
+      '<div class="lic-qr">' + LIC_QR_SVG + '</div>' +
+      '<div class="lic-steps">' +
+        '<div class="st"><span class="n">1</span><span>微信扫码关注（或搜索公众号 <b>' + esc(PUB_NAME) + '</b>）</span></div>' +
+        '<div class="st"><span class="n">2</span><span>发送关键词 <b>' + esc(LIC_KEYWORD) + '</b> 获取验证码</span></div>' +
+        '<div class="st"><span class="n">3</span><span>整段粘贴到下方，点「激活」——一次激活永久有效</span></div>' +
+        '<div class="hint" style="margin-top:5px">激活仅用于支撑持续更新；免费功能不受影响，激活不收集任何个人数据。</div>' +
+      '</div>' +
+    '</div>' +
+    '<div class="lic-go"><input id="wd-lic-code" class="lic-inp" placeholder="粘贴验证码（支持带换行/空格）" autocomplete="off" spellcheck="false">' +
+      '<button class="btn pri sm" id="wd-lic-go">激活</button></div>' +
+    '<div id="wd-lic-err" class="lic-err"></div>' +
+    '<div class="hint" style="margin-top:6px">本机设备码 <b class="num">' + esc(state.license.deviceCode || '') + '</b>' +
+      ' <button class="btn ghost sm" id="wd-lic-copydev" style="margin-left:4px">复制</button>' +
+      '<span style="margin-left:6px">定向发码时需要（普通验证码无需理会）</span></div>' +
+  '</div>';
+}
+function focusLicInput() {
+  var el = bodyEl.querySelector('#wd-lic-code');
+  if (el) { try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} el.focus(); }
+}
+// Pro 功能点击引导：切回账号页展开激活卡并聚焦输入框——一次点击完成全部引导，不留死胡同
+function licNudge(feature) {
+  try { localStorage.removeItem('wd-license-dismissed'); } catch (e) {}
+  toast('「' + feature + '」需激活：扫码关注公众号回复 ' + LIC_KEYWORD + ' 获取验证码', false);
+  if (state.tab !== 'accounts' || state.detailUid) {
+    state.tab = 'accounts'; state.detailUid = null;
+    tabsEl.querySelectorAll('.ptab').forEach(function(x){ x.classList.toggle('on', x.dataset.t === 'accounts'); });
+  }
+  renderTab();
+  requestAnimationFrame(focusLicInput);
+}
+function activateLicense() {
+  var inp = bodyEl.querySelector('#wd-lic-code');
+  var errEl = bodyEl.querySelector('#wd-lic-err');
+  var btn = bodyEl.querySelector('#wd-lic-go');
+  var code = inp ? inp.value.trim() : '';
+  if (errEl) errEl.textContent = '';
+  if (!code) { if (errEl) errEl.textContent = '请先粘贴公众号回复的验证码'; return; }
+  if (btn) { btn.disabled = true; btn.textContent = '激活中…'; }
+  api('/api/license/activate', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ code: code }) })
+    .then(function(r){
+      // 合并最新状态并整体重绘：激活后面板各页锁标即刻消失（daemon 同时已自动补跑一轮巡签）
+      state.license = Object.assign({}, state.license, r, { active: true });
+      try { localStorage.removeItem('wd-license-dismissed'); } catch (e2) {}
+      toast(r.note || '激活成功：自动化已解锁', true);
+      renderTab();
+    })
+    .catch(function(e){
+      if (btn) { btn.disabled = false; btn.textContent = '激活'; }
+      if (errEl) errEl.textContent = e.message || '激活失败，请核对验证码';
+    });
+}
+
 function inviteCardHtml() {
   try { if (localStorage.getItem('wd-invite-dismissed') === '1') return ''; } catch (e) {}
   return '<div class="sh" style="margin-top:0">邀请好友</div>' +
@@ -579,7 +773,12 @@ function inviteCardHtml() {
 function renderAccounts() {
   if (!state.loaded) { bodyEl.innerHTML = '<div class="empty">加载中…</div>'; return; }
   var accs = state.accounts;
-  var totalCredits = accs.reduce(function(n, a){ return n + (a.creditUnlimited ? 0 : (typeof a.credits === 'number' ? a.credits : 0)); }, 0);
+  // 总计与单卡同口径：clientCredits（客户端「积分余额」，不含体验版）优先
+  var totalCredits = accs.reduce(function(n, a){
+    if (a.creditUnlimited) return n;
+    var v = typeof a.clientCredits === 'number' ? a.clientCredits : a.credits;
+    return n + (typeof v === 'number' ? v : 0);
+  }, 0);
   function card(a){
     var dis = a.missing || a.enabled === false;
     var cls = 'acard' + (a.isCurrent ? ' cur' : '') + (dis ? ' dis' : '');
@@ -625,7 +824,10 @@ function renderAccounts() {
       var r3 = '';
       if (!a.creditUnlimited && a.earliestExpiry) r3 = '<span class="k">最近到期</span><span class="v num">' + esc(fmtDay(a.earliestExpiry)) + '</span>';
       else if (a.checkedIn && a.checkinReward != null) r3 = '<span class="k">签到奖励</span><span class="v num okc">+' + esc(String(a.checkinReward)) + '</span>';
-      line3 = '<div class="ac-l"><span class="k">剩余</span><span class="v strong num">' + fmtCredits(a.creditUnlimited ? '∞' : cr) + '</span><span class="r">' + r3 + '</span></div>';
+      // 主显示与客户端「积分余额」同口径（不含个人体验版包）；含体验版时悬停说明差额
+      var trial = a.trialCredits || 0;
+      var crTip = trial > 0 ? ' data-tip="另含个人体验版 ' + esc(String(trial)) + ' 分，客户端「积分余额」口径不含，此处已同步"' : '';
+      line3 = '<div class="ac-l"><span class="k">剩余</span><span class="v strong num"' + crTip + '>' + fmtCredits(a.creditUnlimited ? '∞' : (typeof a.clientCredits === 'number' ? a.clientCredits : cr)) + '</span><span class="r">' + r3 + '</span></div>';
     } else if (dis) {
       line3 = '<div class="ac-hint" style="color:var(--wt3)">' + (a.missing ? '备份文件缺失 · 不参与调度' : '已停用 · 不参与调度') + '</div>';
     } else {
@@ -645,7 +847,7 @@ function renderAccounts() {
         esc(sg.toNickname) + '</b>（<span class="num">' + esc(String(sg.toCredits)) + '</span> 分）</span>' +
         '<button class="btn pri sm" data-switch="' + esc(sg.toUid) + '">切换</button></div>';
     }
-    var html = inviteCardHtml() +
+    var html = licenseCardHtml() + inviteCardHtml() +
     '<div class="sec-h"><span class="sec-t">账号数 <b class="num">' + accs.length + '</b></span><i class="sep"></i>' +
     '<span class="sec-t">总积分 <b class="num">' + fmtCredits(totalCredits) + '</b></span>' +
     '<span class="sec-a"><button class="btn ghost" id="wd-export">' + ICONS.upload + '导出</button>' +
@@ -704,6 +906,7 @@ function renderDetail(uid) {
 
   // -- 头部：返回 + 昵称 + 状态 --
   var stTag = a.health === 'auth_failed' ? '<span class="tag t-err">令牌失效</span>'
+    : a.health === 'no_backup' ? '<span class="tag t-err">备份缺失</span>'
     : a.health === 'unknown' ? '<span class="tag t-gray">待巡检</span>'
     : '<span class="tag t-ok">健康</span>';
   var head = '<div class="dh"><button class="bk" id="wd-back" data-tip="返回账号列表">' + ICONS.back + '</button><span class="dt">' + esc(a.nickname) + '</span>' + stTag +
@@ -712,9 +915,13 @@ function renderDetail(uid) {
 
   // -- 概览：积分 + 今日签到 + 会话数（mini stat 卡） --
   var cr = a.credits;
+  var crShow = a.creditUnlimited ? null : (typeof a.clientCredits === 'number' ? a.clientCredits : cr);
+  var trialNote = !a.creditUnlimited && (a.trialCredits || 0) > 0
+    ? '<div class="hint" style="margin:1px 0 0" data-tip="个人体验版包不计入客户端「积分余额」，与客户端口径保持一致">另含体验版 ' + esc(String(a.trialCredits)) + ' 分</div>' : '';
   var ovCells = '';
   ovCells += '<div class="mc" style="flex:1.2"><div class="k">剩余积分</div><div class="v">' +
-    (a.creditUnlimited ? '∞' : fmtCredits(cr)) + '</div>' +
+    (a.creditUnlimited ? '∞' : fmtCredits(crShow)) + '</div>' +
+    trialNote +
     (a.checkinReward != null ? '<div class="hint" style="margin:1px 0 0">签到奖励 +' + esc(String(a.checkinReward)) + '</div>' : '') + '</div>';
   ovCells += '<div class="mc"><div class="k">今日签到</div><div class="v">' +
     (a.checkedIn ? '<span class="tag t-ok">已签' + (a.checkinReward != null ? ' +' + esc(String(a.checkinReward)) : '') + '</span>' : '<span class="tag t-gray">未签</span>') + '</div></div>';
@@ -727,7 +934,8 @@ function renderDetail(uid) {
 
   // -- 积分包（先到期先用） --
   var segRows = (a.segments || []).map(function(s){
-    return '<div class="kv"><span class="v" data-tip="' + esc(s.source) + '">' + esc(String(s.source || '资源包').slice(0, 30)) + '</span>' +
+    var trialTag = s.trial ? ' <span class="tag t-gray">体验版</span>' : '';
+    return '<div class="kv"><span class="v" data-tip="' + esc(s.source) + '">' + esc(String(s.source || '资源包').slice(0, 30)) + trialTag + '</span>' +
       '<span class="num">' + esc(String(s.remaining)) + '/' + esc(String(s.total)) + '</span>' +
       '<span class="num" style="color:var(--wt3);width:64px;text-align:right">到期 ' + esc(fmtDay(s.expiresAt) || '—') + '</span></div>';
   }).join('');
@@ -859,6 +1067,7 @@ function healthFlow(id) {
 
 /* ---------------- 号池加密导出/导入 ---------------- */
 function exportFlow() {
+  if (licLocked()) { licNudge('号池加密导出'); return; }
   var m = openModal('加密导出号池',
     '<div class="hint" style="margin-bottom:10px">将全部账号备份（含应用级凭据）打包为 AES-256-GCM 加密文件，写入本机 <b>WorkDaddy/exports/</b>。口令用于加密，不会保存——忘记将无法解密。</div>' +
     '<input id="wd-exp-pw" type="password" placeholder="加密口令（≥6 位）" style="width:100%;padding:8px 10px;border:1px solid var(--wline);border-radius:9px;background:var(--wsoft);color:var(--wtext);font-size:13px;outline:none;margin-bottom:8px">' +
@@ -881,6 +1090,7 @@ function exportFlow() {
 }
 
 function importFlow() {
+  if (licLocked()) { licNudge('号池导入'); return; }
   var m = openModal('加密导入号池',
     '<div class="hint" style="margin-bottom:10px">选择 .wdpool 导出文件并输入原口令；同名且同字节的备份会跳过，当前登录不受影响。</div>' +
     '<input id="wd-imp-file" type="file" accept=".wdpool,application/json" style="width:100%;font-size:12px;margin-bottom:8px;color:var(--wt2)">' +
@@ -923,10 +1133,11 @@ function instShort(id){
 }
 function loadFamily(){
   // 家族视图永远直连本地 daemon（/api/family 不允许被代理，见 family.proxy 的防递归拦截）
+  var ep = state.epoch;
   return fetch(API + '/api/family', { headers: { 'X-WorkDaddy-Token': TOKEN } })
     .then(function(r){ return r.json(); })
-    .then(function(d){ state.family = d; })
-    .catch(function(){ state.family = null; });
+    .then(function(d){ if (ep !== state.epoch) return; state.family = (d && d.ok !== false) ? d : { error: (d && d.error) || '家族状态获取失败' }; })
+    .catch(function(e){ if (ep !== state.epoch) return; state.family = { error: e.message }; });
 }
 function updateInstChip(){
   var chip = root.querySelector('#wd-inst'); if (!chip) return;
@@ -964,7 +1175,7 @@ function toggleInstMenu(){
   var render = function(){
     if (!state.instMenuOpen || !document.body.contains(menu)) return;
     var d = state.family;
-    if (!d) { menu.innerHTML = '<div style="padding:10px 12px" class="hint">家族状态获取失败（daemon 未连接？）</div>'; return; }
+    if (!d || d.error) { menu.innerHTML = '<div style="padding:10px 12px" class="hint">' + esc((d && d.error) || '家族状态获取失败（daemon 未连接？）') + '</div>'; return; }
     var rows = (d.instances || []).map(function(inst){
       var cur = (state.instance || d.selfId) === inst.id;
       var sub = inst.running ? ((inst.current || '未登录') + ' · ' + (inst.accounts || 0) + ' 账号') : (inst.installed ? '未运行' : '未安装');
@@ -1016,9 +1227,11 @@ function switchInstance(id, menu){
   var inst = (state.family && state.family.instances || []).filter(function(x){ return x.id === id; })[0];
   var go = function(){
     state.instance = (id === self) ? null : id;
+    state.epoch++; // 请求代际 +1：旧实例的在途响应返回后按 epoch 丢弃，防止跨实例串数据
     // 各 Tab 缓存属于实例，全部失效
     state.accounts = []; state.current = null; state.loaded = false;
     state.keep = null; state.auto = null; state.growth = null; state.models = null; state.settings = null; state.detailUid = null; state.viewKey = null;
+    state.freeQuota = null; state.freeQuotaTried = false; state.family = null; state.usage = null; state.system = null;
     if (menu) menu.remove();
     state.instMenuOpen = false;
     var chip2 = root.querySelector('#wd-inst');
@@ -1036,8 +1249,9 @@ function switchInstance(id, menu){
 
 /* ---------------- 用量 Tab：Token / 积分 / 模型用量 ---------------- */
 function loadUsage(){
-  return api('/api/usage?days=' + state.usageDays).then(function(d){ state.usage = d; })
-    .catch(function(e){ state.usage = { error: e.message }; });
+  var ep = state.epoch;
+  return api('/api/usage?days=' + state.usageDays).then(function(d){ if (ep !== state.epoch) return; state.usage = d; })
+    .catch(function(e){ if (ep !== state.epoch) return; state.usage = { error: e.message }; });
 }
 function fmtN(n){ return Number(n || 0).toLocaleString('en-US'); }
 function renderUsage(){
@@ -1090,6 +1304,7 @@ function renderUsage(){
   });
   var sb = bodyEl.querySelector('#wd-usage-sync');
   if (sb) sb.addEventListener('click', function(){
+    if (licLocked()) { licNudge('积分同步'); return; }
     sb.disabled = true; sb.textContent = '同步中…';
     api('/api/usage/sync', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ days: state.usageDays }) })
       .then(function(r){
@@ -1108,8 +1323,10 @@ var SYS_PATHS = [
   '/api/apps', '/api/housekeeping', '/api/session/inspect', '/api/session/dirty', '/api/pins', '/api/persona',
 ];
 function loadSystem(){
+  var ep = state.epoch;
   return Promise.all(SYS_PATHS.map(function(p){ return api(p).catch(function(){ return null; }); }))
     .then(function(rs){
+      if (ep !== state.epoch) return; // 旧实例的在途系统快照丢弃
       var d = {};
       SYS_PATHS.forEach(function(p, i){ d[p.split('?')[0]] = rs[i]; });
       state.system = d;
@@ -1364,9 +1581,19 @@ function trashFlow(){
       if (box) box.querySelectorAll('[data-tr]').forEach(function(b){
         b.addEventListener('click', function(){
           var p = b.dataset.tr.split(':');
-          api('/api/trash/' + p[0], { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id: p[1] }) })
-            .then(function(rr){ toast(rr.ok !== false ? '已完成' : (rr.error || '失败'), rr.ok !== false); load(); })
-            .catch(function(e){ toast(e.message, false); });
+          var doReq = function(confirmFlag){
+            // purge 走 daemon confirm 门槛：先预览（dryRun），确认后带 confirm:true 真删
+            api('/api/trash/' + p[0], { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(p[0] === 'purge' ? { id: p[1], confirm: confirmFlag === true } : { id: p[1] }) })
+              .then(function(rr){
+                if (rr && rr.dryRun) {
+                  if (window.confirm('永久删除该条目（' + (rr.fileCount || 0) + ' 个文件）？不可恢复。')) return doReq(true);
+                  return;
+                }
+                toast(rr.ok !== false ? '已完成' : (rr.error || '失败'), rr.ok !== false); load();
+              })
+              .catch(function(e){ toast(e.message, false); });
+          };
+          doReq(false);
         });
       });
     }).catch(function(e){ toast(e.message, false); });
@@ -1374,11 +1601,12 @@ function trashFlow(){
   m.querySelector('[data-x]').addEventListener('click', closeModal);
   m.querySelector('#wd-tr-empty').addEventListener('click', function(){
     if (!confirm('永久清理 30 天前的回收站条目？')) return;
-    api('/api/trash/empty', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' }).then(load).catch(function(e){ toast(e.message, false); });
+    api('/api/trash/empty', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ olderThanDays:30, confirm:true }) }).then(load).catch(function(e){ toast(e.message, false); });
   });
   load();
 }
 function configPackFlow(){
+  if (licLocked()) { licNudge('配置包'); return; }
   var m = openModal('配置包（不含凭据）', '<div class="hint">读取中…</div>', '<button class="btn" data-x>关闭</button><button class="btn pri" id="wd-cp-exp">导出配置</button><button class="btn ghost" id="wd-cp-imp">导入配置包</button>');
   var box = m.querySelector('[data-x]').parentNode.previousElementSibling;
   m.querySelector('[data-x]').addEventListener('click', closeModal);
@@ -1527,8 +1755,18 @@ function renderSettings() {
   }
   if (!sysHtml) sysHtml = '<div class="hint" style="padding:10px 12px">系统状态暂不可用</div>';
 
+  // -- 授权（仅构建启用激活门时显示；fail-open 构建无此区块） --
+  var lic = state.license;
+  var licSec = '';
+  if (lic && lic.configured) {
+    licSec = '<div class="group set">' +
+      '<div class="setrow"><span class="k">激活状态 <span class="d">一次激活永久有效 · ' + (lic.active ? (lic.deviceBound ? '设备绑定码' : '批次码' + (lic.batch ? ' · ' + esc(lic.batch) : '')) : '自动化能力受限，账号页可激活') + '</span></span><span class="ctl"><span class="tag ' + (lic.active ? 't-ok' : 't-g') + '">' + (lic.active ? '已激活' : '未激活') + '</span></span></div>' +
+      '<div class="setrow"><span class="k">本机设备码 <span class="d">定向发码时提供给作者（普通验证码无需理会）</span></span><span class="ctl"><b class="num">' + esc(lic.deviceCode || '') + '</b>' + (lic.active ? '<button class="btn ghost sm" id="wd-lic-clear" style="margin-left:6px">清除激活</button>' : '') + '</span></div>' +
+    '</div>';
+  }
   bodyEl.innerHTML =
     '<div class="sh" style="margin:2px 2px 8px">通用</div>' + general +
+    (licSec ? '<div class="sh" style="margin:13px 2px 8px">授权</div>' + licSec : '') +
     '<div class="sh" style="margin:13px 2px 8px">系统状态 <span class="sub">能力自检 · 限流 · 活跃保活</span></div><div class="group set">' + sysHtml + '</div>' +
     '<div class="sh" style="margin:13px 2px 8px">客户端</div>' + client +
     '<div class="sh" style="margin:13px 2px 8px">WorkBuddy 家族 <span class="sub">多实例管理与切换</span></div>' + familySec +
@@ -1550,6 +1788,7 @@ function renderSettings() {
 
   var q = function(sel){ return bodyEl.querySelector(sel); };
   q('#wd-s-auto').addEventListener('click', function(){
+    if (!cfg.autoCheckin && licLocked()) { licNudge('自动签到'); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoCheckin: !cfg.autoCheckin }) })
       .then(function(r){ state.settings.config = r.config; toast(r.config.autoCheckin ? '自动签到已开启' : '自动签到已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
@@ -1567,11 +1806,13 @@ function renderSettings() {
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-rsw').addEventListener('click', function(){
+    if (!cfg.autoRewardsSweep && licLocked()) { licNudge('奖励巡收'); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoRewardsSweep: !cfg.autoRewardsSweep }) })
       .then(function(r){ state.settings.config = r.config; toast(r.config.autoRewardsSweep ? '奖励巡收已开启' : '奖励巡收已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-asw').addEventListener('click', function(){
+    if (!cfg.autoSwitch && licLocked()) { licNudge('自动切号'); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoSwitch: !cfg.autoSwitch }) })
       .then(function(r){ state.settings.config = r.config; toast(r.config.autoSwitch ? '自动切号已开启' : '自动切号已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
@@ -1587,17 +1828,20 @@ function renderSettings() {
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-tk').addEventListener('click', function(){
+    if (cfg.autoTokenRefresh === false && licLocked()) { licNudge('令牌保活'); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoTokenRefresh: cfg.autoTokenRefresh === false }) })
       .then(function(r){ state.settings.config = r.config; toast(r.config.autoTokenRefresh ? '令牌保活已开启' : '令牌保活已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-ka').addEventListener('click', function(){
+    if (!cfg.autoKeepalive && licLocked()) { licNudge('活跃保活'); return; }
     if (!cfg.autoKeepalive && !confirm('开启活跃保活？每个账号每天会消耗一次模型调用用于云端会话激活。')) return;
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoKeepalive: cfg.autoKeepalive !== true }) })
       .then(function(r){ state.settings.config = r.config; toast(r.config.autoKeepalive ? '活跃保活已开启' : '活跃保活已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-cwd').addEventListener('click', function(){
+    if (!cfg.repairDirs && licLocked()) { licNudge('工作目录修复'); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ repairDirs: cfg.repairDirs !== true }) })
       .then(function(r){ state.settings.config = r.config; toast(r.config.repairDirs ? '工作目录修复已开启' : '工作目录修复已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
@@ -1614,11 +1858,19 @@ function renderSettings() {
       .then(function(r){ toast(r.note || '客户端已重启', true); })
       .catch(function(e){ toast('重启失败：' + e.message, false); });
   });
+  var licClearBtn = q('#wd-lic-clear');
+  if (licClearBtn) licClearBtn.addEventListener('click', function(){
+    if (!confirm('清除本机激活状态？自动化能力将回落免费层（随时可重新激活）。')) return;
+    api('/api/license/clear', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ confirm:true }) })
+      .then(function(r){ state.license = r; toast('已清除激活状态', true); renderSettings(); })
+      .catch(function(e){ toast(e.message, false); });
+  });
   bodyEl.querySelectorAll('[data-imanage]').forEach(function(b){
     b.addEventListener('click', function(){ switchInstance(b.dataset.imanage, null); });
   });
   bodyEl.querySelectorAll('[data-istart]').forEach(function(b){
     b.addEventListener('click', function(){
+      if (licLocked()) { licNudge('多实例管理'); return; }
       b.disabled = true; b.textContent = '启动中…';
       api('/api/family/start', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:b.dataset.istart }) })
         .then(function(){ toast('实例已启动', true); state.settings = null; renderSettings(); })
@@ -1629,10 +1881,13 @@ function renderSettings() {
 
 /* ---------------- 会话 Tab：各账号会话数 + 保留历史 + 手动同步 ----------------：各账号会话数 + 保留历史 + 手动同步 ---------------- */
 function loadKeep() {
-  return api('/api/keep').then(function(d){ state.keep = d; }).catch(function(){ state.keep = null; });
+  var ep = state.epoch;
+  return api('/api/keep').then(function(d){ if (ep !== state.epoch) return; state.keep = d; })
+    .catch(function(e){ if (ep !== state.epoch) return; state.keep = { error: e.message }; });
 }
 function renderKeep() {
   if (state.tab !== 'keep') return;
+  if (state.keep && state.keep.error) { renderLoadError(state.keep.error, function(){ state.keep = null; loadKeep().then(renderKeep); }); return; }
   if (!state.keep) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">加载会话数据…</div></div>';
     loadKeep().then(renderKeep); return;
@@ -1671,7 +1926,7 @@ function renderKeep() {
       if (!r.total) { toast('没有可清理的副本', true); return; }
       if (confirm('将删除 ' + r.total + ' 个测试副本（含消息与索引），原始会话不受影响。确定？')) {
         kc.disabled = true; kc.textContent = '清理中…';
-        api('/api/keep/cleanup', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
+        api('/api/keep/cleanup', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ confirm:true }) })
           .then(function(rr){ toast('已清理 ' + rr.removedRows + ' 个副本 / ' + rr.removedFiles + ' 个文件', true); state.keep = null; renderKeep(); })
           .catch(function(e){ kc.disabled = false; kc.textContent = '清理测试副本'; toast('失败：' + e.message, false); });
       }
@@ -1689,15 +1944,19 @@ function renderKeep() {
 
 /* ---------------- 自动化 Tab：自动签到调度器 ---------------- */
 function loadAuto() {
-  return api('/api/scheduler').then(function(d){ state.auto = d; }).catch(function(){ state.auto = null; });
+  var ep = state.epoch;
+  return api('/api/scheduler').then(function(d){ if (ep !== state.epoch) return; state.auto = d; })
+    .catch(function(e){ if (ep !== state.epoch) return; state.auto = { error: e.message }; });
 }
 function renderAuto() {
   if (state.tab !== 'auto') return;
+  if (state.auto && state.auto.error) { renderLoadError(state.auto.error, function(){ state.auto = null; loadAuto().then(renderAuto); }); return; }
   if (!state.auto) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">加载调度器状态…</div></div>';
     loadAuto().then(renderAuto); return;
   }
   var d = state.auto;
+  var autoLocked = d.pro === false; // scheduler.status 返回 pro 字段；未激活时开关引导激活，「立即执行」恒免费
   var today = d.today || { total: 0, ok: 0, failed: 0, accounts: [] };
   var rows = (today.accounts || []).map(function(a){
     var st = a.ok ? '<span class="tag t-ok">' + (a.skipped ? '已签' : '签到 ✓' + (a.reward != null ? ' +' + esc(String(a.reward)) : '')) + '</span>'
@@ -1717,7 +1976,7 @@ function renderAuto() {
       esc(String(x.uid || '').slice(0, 8) + '… ' + ((x.errors && x.errors[0]) || '失败')) + '</span></div>';
   }).join('');
   bodyEl.innerHTML =
-    '<div class="sec-h"><span class="sec-t">自动签到 <b>' + (d.enabled ? '已开启' : '已关闭') + '</b></span>' +
+    '<div class="sec-h"><span class="sec-t">自动签到 <b>' + (d.enabled ? '已开启' : '已关闭') + '</b>' + (autoLocked ? PROCHIP : '') + '</span>' +
     '<span class="sec-a"><button class="btn ghost" id="wd-auto-toggle">' + (d.enabled ? '关闭' : '开启') + '</button>' +
     '<button class="btn ghost" id="wd-auto-run">立即执行</button></span></div>' +
     '<div class="runway" style="margin-bottom:12px">' +
@@ -1732,6 +1991,7 @@ function renderAuto() {
     '<div class="hint" style="margin-top:11px">奖励巡收（任务接取/领取、档位兑换、旅行、盲盒、抽奖）随每拍自动执行；令牌保活、活跃保活、防休眠与自启在「系统」页管理。全程纯 HTTP 直调官方 API，不做任何页面操作。</div>';
   var q = function(sel){ return bodyEl.querySelector(sel); };
   if (q('#wd-auto-toggle')) q('#wd-auto-toggle').addEventListener('click', function(){
+    if (autoLocked) { licNudge('自动签到'); return; }
     api('/api/scheduler/toggle', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ enabled:!d.enabled }) })
       .then(function(r){ state.auto = r; toast(r.enabled ? '自动签到已开启' : '自动签到已关闭', true); renderAuto(); })
       .catch(function(e){ toast('切换失败：' + e.message, false); });
@@ -1746,11 +2006,17 @@ function renderAuto() {
 
 /* ---------------- 成长 Tab：签到 / 连续 / 积分 / 任务（官方 API 直查） ---------------- */
 function loadGrowth(refresh) {
-  return api('/api/growth' + (refresh ? '?refresh=1' : '')).then(function(d){ state.growth = d; })
-    .catch(function(){ if (refresh) toast('成长数据刷新失败', false); });
+  var ep = state.epoch;
+  return api('/api/growth' + (refresh ? '?refresh=1' : '')).then(function(d){ if (ep !== state.epoch) return; state.growth = d; })
+    .catch(function(e){
+      if (ep !== state.epoch) return;
+      if (refresh) { toast('成长数据刷新失败：' + (e.message || ''), false); return; } // 手动刷新失败保留旧数据
+      state.growth = { error: e.message };
+    });
 }
 function renderGrowth() {
   if (state.tab !== 'growth') return;
+  if (state.growth && state.growth.error) { renderLoadError(state.growth.error, function(){ state.growth = null; loadGrowth().then(renderGrowth); }); return; }
   if (!state.growth) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">查询官方成长接口…</div></div>';
     loadGrowth().then(renderGrowth); return;
@@ -1784,7 +2050,8 @@ function renderGrowth() {
     '<div class="sec-h"><span class="sec-t">池内积分 <b class="num">' + fmtCredits(total) + '</b></span>' +
     '<span class="sec-a"><button class="btn ghost" id="wd-growth-rl">刷新</button></span></div>' +
     '<div class="group">' + (rows || '<div class="empty" style="padding:14px">池内暂无启用账号</div>') + '</div>' +
-    '<div class="hint" style="margin-top:11px">数据来自官方成长/积分接口（daemon 直查，5 分钟缓存）；档位奖励领取随奖励模块版本开放。</div>';
+    '<div class="hint" style="margin-top:11px">数据来自官方成长/积分接口（daemon 直查，5 分钟缓存）；档位奖励领取随奖励模块版本开放。' +
+    (licLocked() ? '单账号「巡收」属自动化能力，激活后可用。' : '') + '</div>';
   var b = bodyEl.querySelector('#wd-growth-rl');
   if (b) b.addEventListener('click', function(){
     b.disabled = true; b.textContent = '刷新中…';
@@ -1825,69 +2092,38 @@ function renderGrowth() {
   });
   bodyEl.querySelectorAll('[data-gsweep]').forEach(function(btn){
     btn.addEventListener('click', function(){
+      if (licLocked()) { licNudge('奖励巡收'); return; }
       btn.disabled = true; btn.textContent = '巡收中…';
       api('/api/growth/sweep', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:btn.dataset.gsweep }) })
         .then(function(r){
           btn.disabled = false; btn.textContent = '巡收';
-          var parts = [];
-          if (r.accepted) parts.push('接取 ' + r.accepted);
-          if (r.claimed) parts.push('领取 ' + r.claimed);
-          if (r.redeemed) parts.push('兑换 ' + r.redeemed);
-          if (r.travel) parts.push('旅行 ' + r.travel);
-          if (r.drawn) parts.push('抽奖 ' + r.drawn);
-          var errHint = r.errors && r.errors.length ? ' · 异常 ' + r.errors.length + '：' + r.errors[0] : '';
-          var msg = parts.length ? '巡收完成：' + parts.join(' · ') + errHint : '巡收完成：暂无可收奖励' + errHint;
-          toast(msg, r.ok && !(r.errors && r.errors.length));
+          var m = fmtSweep(r);
+          toast(m.msg, r.ok && m.good);
           loadGrowth(true).then(function(){ if (state.tab === 'growth') renderGrowth(); });
         })
-        .catch(function(e){ btn.disabled = false; btn.textContent = '巡收'; toast('巡收失败：' + e.message, false); });
+        .catch(function(e){
+          btn.disabled = false; btn.textContent = '巡收';
+          // ok:false 的巡收结果（HTTP 200 + errors[] 明细）沿用成功路径格式化，避免误报成 "HTTP 200"
+          var r = e.body;
+          if (r && r.errors && r.errors.length) toast(fmtSweep(r).msg, false);
+          else toast('巡收失败：' + e.message, false);
+        });
     });
   });
 }
 
 /* ---------------- 模型 Tab：供应商管理（provider → 多模型 → 官方 models.json） ---------------- */
 function loadModels() {
-  return api('/api/models').then(function(d){ state.models = d; }).catch(function(){ state.models = null; });
+  var ep = state.epoch;
+  return api('/api/models').then(function(d){ if (ep !== state.epoch) return; state.models = d; })
+    .catch(function(e){ if (ep !== state.epoch) return; state.models = { error: e.message }; });
 }
 // 限时免费额度卡片（只读，服务端 percent 为已用百分比；剩余 = 100 - percent）
-function freeQuotaHtml() {
-  var fq = state.freeQuota;
-  var head = '<div class="sec-h"><span class="sec-t">限时免费额度</span><i class="sep"></i>' +
-    '<span class="hint num">' + (fq ? (fq.cached ? '缓存 ' : '更新于 ') + esc(fmtTime(fq.at)) : '读取中…') + '</span>' +
-    '<span class="sec-a"><button class="btn ghost" id="wd-fq-refresh">刷新</button></span></div>';
-  if (!fq) return head + '<div class="hint" style="margin:2px 2px 12px"><span class="spin"></span> 读取官方活动模型与按账号额度…</div>';
-  var promos = (fq.catalog && fq.catalog.promotions) || [];
-  var banner = promos.map(function(p){
-    var until = p.validUntil ? String(p.validUntil).slice(0, 10) : (p.end || '');
-    return '<div class="kv" style="padding:4px 0"><span class="tag t-blue">' + esc(p.label || '限时免费') + '</span>' +
-      '<span class="hint" style="flex:1;min-width:0;padding-left:6px">' + esc(p.text || (until ? '活动至 ' + until : '')) + '</span>' +
-      (until ? '<span class="hint num" style="flex:none">至 ' + esc(until) + '</span>' : '') + '</div>';
-  }).join('');
-  var rows = (fq.accounts || []).map(function(a){
-    var ms = a.models || [];
-    if (a.authFailed) return '<div class="kv" style="padding:5px 0"><b>' + esc(a.nickname) + '</b>' + (a.isCurrent ? '<span class="tag t-cur">当前</span>' : '') + '<span class="tag t-err" style="margin-left:auto">令牌失效</span></div>';
-    if (!a.ok) return '<div class="kv" style="padding:5px 0"><b>' + esc(a.nickname) + '</b><span class="hint" style="margin-left:auto">' + esc(a.error || '查询失败') + '</span></div>';
-    if (!ms.length) return '<div class="kv" style="padding:5px 0"><b>' + esc(a.nickname) + '</b><span class="hint" style="margin-left:auto">无限免活动</span></div>';
-    var low = Math.min.apply(null, ms.map(function(m){ return m.remaining; }));
-    var detail = ms.map(function(m){
-      var s = esc(m.name) + ' 剩余 ' + esc(String(m.remaining)) + '%';
-      if (m.status === 'exhausted' || m.remaining <= 0) s += '（已用尽）';
-      if (m.resetAt) s += ' · 重置 ' + esc(fmtTime(m.resetAt).slice(5));
-      return s;
-    }).join(' · ');
-    var tone = low <= 10 ? 't-err' : low <= 25 ? 't-warn' : 't-ok';
-    return '<div style="padding:5px 0;border-bottom:1px solid var(--wline2)">' +
-      '<div class="kv"><span style="display:flex;align-items:center;gap:5px"><b>' + esc(a.nickname) + '</b>' +
-      (a.isCurrent ? '<span class="tag t-cur">当前</span>' : '') +
-      '<span class="tag ' + tone + '" style="margin-left:auto">最低 ' + esc(String(low)) + '%</span>' + resetTag(ms) + '</span></div>' +
-      '<div class="hint" style="font-size:10.5px;padding-left:1px">' + detail + '</div></div>';
-  }).join('');
-  return head + (banner ? '<div class="group" style="margin:0 0 8px;padding:7px 10px">' + banner + '</div>' : '') +
-    '<div class="group" style="margin:0 0 12px;padding:4px 10px">' + (rows || '<div class="hint" style="padding:6px 0">号池暂无可用账号</div>') +
-    '<div class="hint" style="font-size:10.5px;padding-top:6px">只读查询官方额度百分比，不消耗额度、不切换模型；服务端仅提供百分比与重置时间。</div></div>';
-}
+// 限时免费额度：默认折叠为一行摘要（账号数/最低剩余/最近重置 + 刷新 + 展开），
+// 展开才渲染按账号明细——供应商管理是本页主角，账号多时不能被额度区把「添加供应商」挤下屏
 function renderModels() {
   if (state.tab !== 'models') return;
+  if (state.models && state.models.error) { renderLoadError(state.models.error, function(){ state.models = null; loadModels().then(renderModels); }); return; }
   if (!state.models) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">读取模型列表…</div></div>';
     loadModels().then(renderModels); return;
@@ -1897,17 +2133,26 @@ function renderModels() {
   var rows = provs.map(function(p){
     var chips = (p.models || []).slice(0, 8).map(function(mm){ return '<span class="tag t-blue">' + esc(mm) + '</span>'; }).join('');
     var more = (p.models || []).length > 8 ? '<span class="hint num" style="align-self:center">+' + esc(String((p.models || []).length - 8)) + '</span>' : '';
+    var inj = p.inject !== false;
+    var injN = (p.written || []).length;
+    var badge = p.auth
+      ? '<span class="tag ' + (p.auth.lapsed ? 't-err' : 't-ok') + '" data-tip="厂商登录账号' + (p.auth.lapsed ? '（令牌已失效，请重新登录）' : '') + '">' + (p.auth.lapsed ? '登录失效' : '已登录') + (p.auth.account ? ' · ' + esc(p.auth.account) : '') + '</span>'
+      : '';
+    var injBadge = inj && injN
+      ? '<span class="tag t-ok" data-tip="已写入官方 models.json 的条目数（客户端热加载）">已注入 ' + esc(String(injN)) + '</span>'
+      : '<span class="tag t-gray">未注入</span>';
     return '<div class="pblock">' +
-      '<div class="acc" style="border-bottom:none"><span class="am"><b>' + esc(p.name) + '</b>' +
-      '<span class="s num" style="font-size:10.5px">' + esc(String(p.baseUrl).slice(0, 44)) + (p.hasKey ? ' · 🔑' : '') + '</span></span>' +
-      '<span class="ac-ops"><button class="btn ghost" data-ptest="' + esc(p.pid) + '">测试</button>' +
+      '<div class="acc" style="border-bottom:none"><span class="am"><b>' + esc(p.name) + '</b>' + badge + injBadge +
+      '<span class="s num" style="font-size:10.5px">' + esc(String(p.baseUrl).slice(0, 44)) + (p.hasKey ? ' · <span style="display:inline-flex;vertical-align:-2px" data-tip="' + (p.gateway ? '网关密钥' : '已配置 API 密钥') + '">' + ICONS.key + '</span>' : '') + '</span></span>' +
+      '<span class="ac-ops">' + (p.auth ? '<button class="btn ghost" data-prelogin="' + esc(p.pid) + '"' + (p.auth.lapsed ? ' style="color:var(--wo-t)"' : '') + '>重登</button>' : '') + '<button class="btn ghost" data-pinject="' + esc(p.pid) + '" data-next="' + (inj ? '0' : '1') + '">' + (inj ? '移出' : '注入') + '</button>' +
+      '<button class="btn ghost" data-ptest="' + esc(p.pid) + '">测试</button>' +
       '<button class="btn ghost" data-pedit="' + esc(p.pid) + '">编辑</button>' +
       '<button class="btn ghost" data-pdel="' + esc(p.pid) + '" style="color:var(--wr-t)">删除</button></span></div>' +
       '<div style="padding:7px 10px 9px;display:flex;flex-wrap:wrap;gap:4px">' + chips + more + '</div></div>';
   }).join('');
   var official = '<div class="group" style="margin-top:12px"><div class="acc" id="wd-official-toggle" style="cursor:pointer">' +
     '<span class="am"><b>官方内置模型</b><span class="s num">' + esc(String(d.officialCount)) + ' 项 · 只读</span></span>' +
-    '<span class="hint num">' + (state.officialOpen ? '收起 ▲' : '展开 ▼') + '</span></div>' +
+    '<span class="hint num" style="display:inline-flex;align-items:center;gap:3px">' + (state.officialOpen ? '收起 <span style="display:inline-flex;width:11px;height:11px;transform:rotate(180deg)">' + ICONS.chev + '</span>' : '展开 <span style="display:inline-flex;width:11px;height:11px">' + ICONS.chev + '</span>') + '</span></div>' +
     (state.officialOpen ? '<div style="padding:4px 10px 10px;max-height:170px;overflow-y:auto">' +
       (d.officialPreview || []).map(function(m2){
         return '<div class="kv" style="padding:3px 0"><span class="v" data-tip="' + esc(m2.id) + '">' + esc(m2.name || m2.id) + '</span><span class="hint num" style="flex:none">' + esc(m2.vendor || '官方') + '</span></div>';
@@ -1915,27 +2160,33 @@ function renderModels() {
       ((d.officialCount > (d.officialPreview || []).length) ? '<div class="hint" style="padding:4px 0">…共 ' + esc(String(d.officialCount)) + ' 项</div>' : '') + '</div>' : '') +
     '</div>';
   bodyEl.innerHTML =
-    freeQuotaHtml() +
     '<div class="sec-h"><span class="sec-t">供应商 <b class="num">' + esc(String(provs.length)) + '</b></span><i class="sep"></i>' +
     '<span class="sec-t">模型 <b class="num">' + esc(String(provs.reduce(function(n, p){ return n + (p.models || []).length; }, 0))) + '</b></span>' +
-    '<span class="sec-a"><button class="btn ghost" id="wd-p-ccs">CC Switch</button><button class="btn ghost" id="wd-p-magpie">Magpie</button><button class="btn ghost" id="wd-p-add">' + ICONS.plus + ' 新增供应商</button></span></div>' +
-    (rows || '<div class="hint" style="margin:2px 2px 12px">尚未添加自定义供应商。填 Base URL 与 API 密钥 → 「获取模型」拉列表 → 保存写入官方 models.json（<b>重启 WorkBuddy 后</b>在模型列表可见）。</div>') +
+    '<span class="sec-a"><button class="btn ghost" id="wd-p-add">' + ICONS.plus + '添加供应商</button></span></div>' +
+    (rows || '<div class="hint" style="margin:2px 2px 12px">尚未添加自定义供应商。点「添加供应商」：订阅类厂商选 tile 直接登录；密钥类选预设 → 填 key → 「获取模型」勾选 → 保存写入官方 models.json（客户端<b>自动热加载</b>）。</div>') +
     (rows ? '<div style="height:10px"></div>' : '') + official;
 
-  var fqBtn = bodyEl.querySelector('#wd-fq-refresh');
-  if (fqBtn) fqBtn.addEventListener('click', function(){
-    fqBtn.disabled = true; fqBtn.textContent = '…';
-    loadFreeQuota(true).then(function(){
-      if (state.tab === 'models') renderModels();
-      else toast('限时免费额度已刷新', true);
+  var add = bodyEl.querySelector('#wd-p-add');
+  if (add) add.addEventListener('click', function(){ addProviderPicker(); });
+  bodyEl.querySelectorAll('[data-prelogin]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var p = (state.models.providers || []).filter(function(x){ return x.pid === btn.dataset.prelogin; })[0];
+      if (p && p.auth) oauthVendorModal(p.auth.vendor);
     });
   });
-  var add = bodyEl.querySelector('#wd-p-add');
-  if (add) add.addEventListener('click', function(){ providerModal(null); });
-  var ccs = bodyEl.querySelector('#wd-p-ccs');
-  if (ccs) ccs.addEventListener('click', function(){ importProvidersFlow('ccswitch'); });
-  var mag = bodyEl.querySelector('#wd-p-magpie');
-  if (mag) mag.addEventListener('click', function(){ importProvidersFlow('magpie'); });
+  bodyEl.querySelectorAll('[data-pinject]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      var next = btn.dataset.next === '1';
+      btn.disabled = true; btn.textContent = '…';
+      api('/api/models/inject', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ pid:btn.dataset.pinject, inject:next }) })
+        .then(function(){
+          toast(next ? '已注入官方 models.json（客户端热加载）' : '已移出官方 models.json（台账保留）', true);
+          state.models = null;
+          loadModels().then(function(){ if (state.tab === 'models') renderModels(); });
+        })
+        .catch(function(e){ btn.disabled = false; btn.textContent = next ? '注入' : '移出'; toast('操作失败：' + e.message, false); });
+    });
+  });
   var tg = bodyEl.querySelector('#wd-official-toggle');
   if (tg) tg.addEventListener('click', function(){ state.officialOpen = !state.officialOpen; renderModels(); });
   bodyEl.querySelectorAll('[data-ptest]').forEach(function(btn){
@@ -1949,7 +2200,7 @@ function renderModels() {
           var bad = r.results.filter(function(x){ return !x.ok; });
           var msg = '连通 ' + ok + '/' + r.total + '：' + r.results.slice(0, 3).map(function(x){ return x.model + (x.ok ? ' ✓' + x.ms + 'ms' : ' ✗'); }).join(' · ') + (r.results.length > 3 ? ' …' : '');
           toast(msg, ok > 0 && bad.length === 0);
-          if (bad.length) console.log('[wd] 测试失败详情', bad);
+          if (bad.length) toast('失败 ' + bad.length + ' 个模型：' + String((bad[0] && bad[0].error) || '').slice(0, 80), false); // 不再向宿主页面 console 打调试信息
         })
         .catch(function(e){ btn.disabled = false; btn.textContent = '测试'; toast('测试失败：' + e.message, false); });
     });
@@ -1976,20 +2227,67 @@ function renderModels() {
   });
 }
 
-// 供应商新增/编辑表单（参考 Magpie：名称/BaseURL/密钥(显隐)/模型列表(获取/测试)）
-function providerModal(p) {
+// 统一添加入口（magpie 的 add sheet 范式）：订阅登录 tile 与密钥预设 tile 同一网格，
+// 搜索过滤；点订阅 tile → 登录流程（自动开始），点预设 tile → 已套用预设的表单
+function addProviderPicker() {
+  var oauth = (state.models && state.models.oauthVendors) || [];
+  var presets = (state.models && state.models.presets) || [];
+  if (!oauth.length && !presets.length) { toast('暂无可用厂商', false); return; }
+  var tiles = [{ kind: 'custom', id: '__custom', name: '自定义供应商', tag: '全部手填', cls: 't-blue', desc: '任意 OpenAI 兼容端点：名称 / Base URL / 密钥全部手动填写' }]
+    .concat(oauth.map(function(v){
+      return { kind: 'oauth', id: v.id, name: v.name, tag: v.mode === 'authcode' ? '授权码登录' : (v.mode === 'device' ? '设备码登录' : '粘贴令牌'), cls: v.mode === 'device' && !v.gateway ? 't-ok' : 't-blue', desc: v.desc || '' };
+    }))
+    .concat(presets.map(function(p){
+      return { kind: 'preset', id: p.id, name: p.name, tag: 'API 密钥', cls: 't-gray', desc: p.hint || '' };
+    }));
+  var m = openModal('添加供应商',
+    '<input id="wd-ap-q" class="lic-inp" placeholder="搜索厂商…" style="width:100%;margin-bottom:8px">' +
+    '<div id="wd-ap-grid" class="vgrid" style="max-height:260px"></div>' +
+    '<div id="wd-ap-desc" class="hint" style="margin:8px 2px 0;min-height:16px"></div>',
+    '<button class="btn" data-x>取消</button>');
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  var grid = m.querySelector('#wd-ap-grid');
+  var descEl = m.querySelector('#wd-ap-desc');
+  var draw = function(q){
+    q = String(q || '').toLowerCase();
+    var items = tiles.filter(function(t){ return !q || t.name.toLowerCase().indexOf(q) !== -1; });
+    grid.innerHTML = items.map(function(t){
+      return '<span class="vtile" data-kind="' + t.kind + '" data-id="' + esc(t.id) + '"><b>' + esc(t.name) + '</b><span class="tag ' + t.cls + '">' + esc(t.tag) + '</span></span>';
+    }).join('') + (!items.length ? '<span class="hint" style="grid-column:1/-1">没有匹配的厂商</span>' : '');
+    grid.querySelectorAll('.vtile').forEach(function(el){
+      el.addEventListener('click', function(){
+        var t = tiles.filter(function(x){ return x.kind === el.dataset.kind && x.id === el.dataset.id; })[0];
+        if (!t) return;
+        closeModal();
+        if (t.kind === 'oauth') oauthVendorModal(t.id, true);
+        else providerModal(null, t.kind === 'preset' ? t.id : undefined);
+      });
+    });
+  };
+  draw('');
+  m.querySelector('#wd-ap-q').addEventListener('input', function(){ draw(this.value); });
+}
+
+// 供应商新增/编辑表单（参考 Magpie：预设芯片 → 名称/BaseURL/密钥(显隐) → 获取模型勾选 → 测试 → 注入开关）
+function providerModal(p, presetId) {
   var isEdit = !!p;
+  var presets = (state.models && state.models.presets) || [];
+  var fetched = []; // 「获取模型」拉到的完整目录 → 芯片勾选写回输入框
+  var selPresetId = presetId || (isEdit && p.gateway && p.protocol === 'anthropic' ? 'anthropic' : null); // 网关型预设（协议转换）选中态
   var m = openModal(isEdit ? '编辑供应商 · ' + esc(p.name) : '新增供应商',
-    '<div class="frow"><label>名称</label><input id="wd-p-name" placeholder="例如 My Relay" value="' + esc(isEdit ? p.name : '') + '"></div>' +
+    (presets.length ? '<input id="wd-p-q" class="lic-inp" placeholder="搜索厂商预设…" style="width:100%;margin:2px 0 6px"><div class="preset-grid" id="wd-p-grid" style="max-height:92px;overflow-y:auto"></div>' : '') +
+    '<div class="frow"><label>名称</label><input id="wd-p-name" placeholder="例如 DeepSeek" value="' + esc(isEdit ? p.name : '') + '"></div>' +
     '<div class="frow"><label>Base URL</label><input id="wd-p-url" placeholder="https://…/v1" value="' + esc(isEdit ? p.baseUrl : '') + '"></div>' +
     '<div class="frow"><label>API 密钥</label><input id="wd-p-key" type="password" placeholder="' + (isEdit && p.hasKey ? '已保存 · 留空沿用' : '可留空') + '">' +
     '<label class="eye"><input type="checkbox" id="wd-p-eye">显示</label></div>' +
-    '<div class="frow"><label>模型</label><input id="wd-p-models" placeholder="模型 ID，逗号分隔 · 例如 gpt-5.5, claude-sonnet-5" value="' + esc(isEdit ? (p.models || []).join(', ') : '') + '"></div>' +
+    '<div class="frow"><label>模型</label><input id="wd-p-models" placeholder="模型 ID，逗号分隔 · 例如 glm-4.7, deepseek-chat" value="' + esc(isEdit ? (p.models || []).join(', ') : '') + '"></div>' +
     '<div class="frow"><label></label><span class="rowbtns"><button class="btn ghost" id="wd-p-fetch">获取模型</button><button class="btn ghost" id="wd-p-test">测试模型</button></span></div>' +
+    '<div id="wd-p-mbox" class="mbox" style="display:none"></div>' +
     '<div class="frow"><label>能力</label><span style="display:flex;gap:12px;font-size:11.5px;color:var(--wt2)">' +
     '<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="wd-p-img"' + (isEdit && p.capabilities && p.capabilities.images ? ' checked' : '') + '>图像</label>' +
     '<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="wd-p-re"' + (!isEdit || !p.capabilities || p.capabilities.reasoning !== false ? ' checked' : '') + '>推理</label>' +
     '<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="wd-p-tool"' + (!isEdit || !p.capabilities || p.capabilities.toolCall !== false ? ' checked' : '') + '>工具</label></span></div>' +
+    '<div class="frow"><label>注入</label><label style="display:flex;gap:6px;align-items:center;font-size:11.5px;color:var(--wt2)"><input type="checkbox" id="wd-p-inject"' + (!isEdit || p.inject !== false ? ' checked' : '') + '>写入官方 models.json（热加载）</label></div>' +
     '<div id="wd-p-st" class="hint" style="margin-top:6px;min-height:16px;word-break:break-all"></div>',
     '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-p-go">' + (isEdit ? '保存' : '添加') + '</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
@@ -1997,6 +2295,57 @@ function providerModal(p) {
   m.querySelector('#wd-p-eye').addEventListener('change', function(){
     m.querySelector('#wd-p-key').type = this.checked ? 'text' : 'password';
   });
+  // 预设芯片：搜索过滤 + 一键填名称/端点/建议模型（预设不锁定任何字段，均可改）
+  var drawPresets = function(q){
+    var grid = m.querySelector('#wd-p-grid');
+    if (!grid) return;
+    q = String(q || '').toLowerCase();
+    var items = presets.filter(function(p){ return !q || (p.name + ' ' + p.id).toLowerCase().indexOf(q) !== -1; });
+    grid.innerHTML = items.map(function(pr){ return '<span class="pchip' + (pr.id === selPresetId ? ' on' : '') + '" data-preset="' + esc(pr.id) + '">' + esc(pr.name) + '</span>'; }).join('') + (!items.length ? '<span class="hint">没有匹配的预设</span>' : '');
+    grid.querySelectorAll('[data-preset]').forEach(function(ch){
+      ch.addEventListener('click', function(){
+        var pr = presets.filter(function(x){ return x.id === ch.dataset.preset; })[0];
+        if (!pr) return;
+        selPresetId = pr.id;
+        grid.querySelectorAll('.pchip').forEach(function(x){ x.classList.toggle('on', x.dataset.preset === selPresetId); });
+        applyPreset(pr);
+      });
+    });
+  };
+  drawPresets('');
+  var applyPreset = function(pr){
+    if (!pr) return;
+    m.querySelector('#wd-p-name').value = pr.name;
+    m.querySelector('#wd-p-url').value = pr.baseUrl;
+    if (pr.models && pr.models.length) m.querySelector('#wd-p-models').value = pr.models.join(', ');
+    st().innerHTML = pr.hint ? esc(pr.hint) : '';
+  };
+  if (selPresetId) applyPreset(presets.filter(function(x){ return x.id === selPresetId; })[0]);
+  var pq = m.querySelector('#wd-p-q');
+  if (pq) pq.addEventListener('input', function(){ drawPresets(this.value); });
+  var syncModelsInput = function(){
+    var on = [];
+    m.querySelectorAll('#wd-p-mbox [data-mid]').forEach(function(c){ if (c.classList.contains('on')) on.push(c.dataset.mid); });
+    var manual = m.querySelector('#wd-p-models').value.split(',').map(function(x){ return x.trim(); }).filter(Boolean).filter(function(x){ return fetched.indexOf(x) === -1; });
+    m.querySelector('#wd-p-models').value = manual.concat(on).join(', ');
+  };
+  var renderMbox = function(){
+    var box = m.querySelector('#wd-p-mbox');
+    if (!fetched.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    var cur = {};
+    m.querySelector('#wd-p-models').value.split(',').map(function(x){ return x.trim(); }).filter(Boolean).forEach(function(x){ cur[x] = true; });
+    var shown = fetched.slice(0, 120);
+    box.style.display = 'flex';
+    box.innerHTML = '<div style="width:100%;display:flex;gap:8px;align-items:center;margin-bottom:2px"><span class="hint" style="font-size:10.5px">勾选要暴露的模型（' + esc(String(fetched.length)) + '）</span><span style="flex:1"></span><button class="btn ghost" id="wd-p-mall" style="padding:1px 7px;font-size:10px">全选</button><button class="btn ghost" id="wd-p-mnone" style="padding:1px 7px;font-size:10px">清空</button></div>' +
+      shown.map(function(id){ return '<span class="mchip' + (cur[id] ? ' on' : '') + '" data-mid="' + esc(id) + '"><span>' + esc(id) + '</span></span>'; }).join('') +
+      (fetched.length > shown.length ? '<span class="hint" style="align-self:center">…其余 ' + esc(String(fetched.length - shown.length)) + ' 个未展示（可手输）</span>' : '');
+    box.querySelectorAll('[data-mid]').forEach(function(chp){
+      chp.addEventListener('click', function(){ chp.classList.toggle('on'); syncModelsInput(); });
+    });
+    var mall = box.querySelector('#wd-p-mall'), mnone = box.querySelector('#wd-p-mnone');
+    if (mall) mall.addEventListener('click', function(){ box.querySelectorAll('[data-mid]').forEach(function(c){ c.classList.add('on'); }); syncModelsInput(); });
+    if (mnone) mnone.addEventListener('click', function(){ box.querySelectorAll('[data-mid]').forEach(function(c){ c.classList.remove('on'); }); syncModelsInput(); });
+  };
   var form = function(){
     return {
       pid: isEdit ? p.pid : undefined,
@@ -2007,6 +2356,7 @@ function providerModal(p) {
       supportsImages: m.querySelector('#wd-p-img').checked,
       supportsReasoning: m.querySelector('#wd-p-re').checked,
       supportsToolCall: m.querySelector('#wd-p-tool').checked,
+      inject: m.querySelector('#wd-p-inject').checked,
     };
   };
   m.querySelector('#wd-p-fetch').addEventListener('click', function(){
@@ -2016,8 +2366,12 @@ function providerModal(p) {
     api('/api/models/fetch', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ url:f.baseUrl, apiKey:f.apiKey }) })
       .then(function(r){
         if (r.ok && r.models && r.models.length) {
-          m.querySelector('#wd-p-models').value = r.models.join(', ');
-          stEl.innerHTML = '<span class="okc">✓ 获取到 ' + esc(String(r.models.length)) + ' 个模型（已填入，可删减）</span>';
+          fetched = r.models;
+          // 保留手输的、不在目录里的项；勾选态默认 = 当前输入框已有项
+          var manual = m.querySelector('#wd-p-models').value.split(',').map(function(x){ return x.trim(); }).filter(Boolean).filter(function(x){ return fetched.indexOf(x) === -1; });
+          m.querySelector('#wd-p-models').value = manual.join(', ');
+          renderMbox();
+          stEl.innerHTML = '<span class="okc">✓ 获取到 ' + esc(String(r.models.length)) + ' 个模型，请在下方勾选</span>';
         } else { stEl.innerHTML = '<span class="errc">✗ ' + esc(r.error || '未获取到模型') + '</span>'; }
       })
       .catch(function(e){ stEl.innerHTML = '<span class="errc">✗ ' + esc(e.message) + '</span>'; });
@@ -2039,62 +2393,143 @@ function providerModal(p) {
   });
   m.querySelector('#wd-p-go').addEventListener('click', function(){
     var f = form(); var stEl = st(); var btn = m.querySelector('#wd-p-go');
+    var payload = f;
+    var sel = presets.filter(function(x){ return x.id === selPresetId; })[0];
+    if (sel && sel.gateway) {
+      // 网关型预设（协议转换）：密钥字段=上游厂商 key（auth.token 存本地台账），条目自动用随机网关 key
+      if (f.apiKey || !isEdit) {
+        if (!f.apiKey) { stEl.innerHTML = '<span class="errc">该预设经本地网关做协议转换，需填上游 API 密钥</span>'; return; }
+        payload = {
+          pid: f.pid, name: f.name, baseUrl: sel.baseUrl, models: f.models,
+          supportsImages: f.supportsImages, supportsReasoning: f.supportsReasoning, supportsToolCall: f.supportsToolCall,
+          inject: f.inject,
+          gateway: true, protocol: sel.protocol || 'anthropic',
+          auth: { type: 'token', vendor: sel.id, accessToken: f.apiKey },
+        };
+      } // 编辑且密钥留空：沿用台账里的旧 key（不带 auth 字段即可）
+    }
     stEl.innerHTML = '<span class="spin"></span> 写入中…';
     btn.disabled = true;
-    api('/api/models/add', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(f) })
+    api('/api/models/add', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload) })
       .then(function(r){
-        stEl.innerHTML = '<span class="okc">✓ 已保存（' + esc(String((r.written || []).length)) + ' 条 → 官方 models.json）</span>';
+        stEl.innerHTML = '<span class="okc">✓ ' + esc(r.note || '已保存') + '</span>';
         state.models = null;
-        toast('供应商已保存，重启 WorkBuddy 后可见', true);
+        toast(r.injected === false ? '供应商已保存（未注入）' : '供应商已保存，客户端热加载后可见', true);
         setTimeout(function(){ closeModal(); if (state.tab === 'models') renderModels(); }, 900);
       })
       .catch(function(e){ btn.disabled = false; stEl.innerHTML = '<span class="errc">✗ ' + esc(e.message) + '</span>'; });
   });
 }
 
-// 外部供应商导入（CC Switch / Magpie：扫描 → 勾选 → 批量导入）
-function importProvidersFlow(source) {
-  var isMag = source === 'magpie';
-  var label = isMag ? 'Magpie' : 'CC Switch';
-  var apiBase = '/api/models/' + source;
-  var desc = isMag
-    ? '扫描 <b>~/.config/magpie/providers.json</b> 中带 chat 端点的供应商（OpenAI 兼容）；无端点的模型目录项将跳过。'
-    : '扫描 <b>~/.cc-switch/config.json</b> 中的供应商（Claude/Codex/统一供应商）。Anthropic 原生端点将被跳过——WorkBuddy 仅支持 OpenAI 兼容端点。';
-  var m = openModal('从 ' + label + ' 导入',
-    '<div class="hint" style="margin-bottom:10px">' + desc + '</div>' +
-    '<div id="wd-ccs-list" class="hint"><span class="spin"></span> 扫描中…</div>',
-    '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-ccs-go" disabled>导入所选</button>');
+// 厂商登录弹窗（device code 授权 + 手贴令牌兜底；登录成功自动建网关型供应商并注入）
+function oauthVendorModal(preselect, autostart) {
+  var vendors = (state.models && state.models.oauthVendors) || [];
+  if (!vendors.length) { toast('当前没有可登录的厂商', false); return; }
+  var cur = (preselect && vendors.some(function(v){ return v.id === preselect; })) ? preselect : vendors[0].id;
+  var m = openModal('登录模型厂商',
+    (vendors.length > 4 ? '<input id="wd-ov-q" class="lic-inp" placeholder="搜索厂商…" style="width:100%;margin-bottom:8px">' : '') +
+    '<div id="wd-ov-grid" class="vgrid"></div>' +
+    '<div id="wd-ov-desc" class="hint" style="margin:8px 2px 0"></div>' +
+    '<div id="wd-ov-main"></div>',
+    '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-ov-go">开始登录</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
-  var scan = null;
-  var render = function(){
-    var box = m.querySelector('#wd-ccs-list');
-    if (!scan.ok) { box.innerHTML = '<span class="errc">' + esc(scan.error) + '</span>'; return; }
-    if (!scan.providers.length) { box.innerHTML = '<span class="hint">配置里没有可用供应商</span>'; return; }
-    box.innerHTML = scan.providers.map(function(p, i){
-      var note = p.anthropic ? ' <span class="tag t-gray">Anthropic 原生·跳过</span>' : '';
-      var modelsTxt = (p.models && p.models.length) ? ' · ' + esc(String(p.models.length)) + ' 模型' : '';
-      return '<label style="display:flex;align-items:center;gap:8px;padding:6px 2px;font-size:12px;border-bottom:1px solid var(--wline2)">' +
-        '<input type="checkbox" data-ccs="' + i + '"' + (p.anthropic ? ' disabled' : ' checked') + '>' +
-        '<span style="flex:1;min-width:0"><b>' + esc(p.name) + '</b>' + note +
-        '<span class="num" style="display:block;font-size:10.5px;color:var(--wt3)">' + esc(String(p.baseUrl).slice(0, 44)) + modelsTxt + '</span></span></label>';
-    }).join('');
-    m.querySelector('#wd-ccs-go').disabled = false;
+  var timer = null;
+  var main = m.querySelector('#wd-ov-main');
+  var grid = m.querySelector('#wd-ov-grid');
+  var drawGrid = function(q){
+    q = String(q || '').toLowerCase();
+    var items = vendors.filter(function(v){ return !q || v.name.toLowerCase().indexOf(q) !== -1; });
+    grid.innerHTML = items.map(function(v){
+      return '<span class="vtile' + (v.id === cur ? ' on' : '') + '" data-ov="' + esc(v.id) + '"><b>' + esc(v.name) + '</b><span class="tag ' + (v.gateway ? 't-blue' : 't-ok') + '">' + (v.gateway ? '网关透传' : '免费直连') + '</span></span>';
+    }).join('') + (!items.length ? '<span class="hint" style="grid-column:1/-1">没有匹配的厂商</span>' : '');
+    grid.querySelectorAll('[data-ov]').forEach(function(t){
+      t.addEventListener('click', function(){ cur = t.dataset.ov; drawGrid(q); drawDesc(); });
+    });
   };
-  api(apiBase).then(function(r){ scan = r; render(); }).catch(function(e){ scan = { ok:false, error:e.message }; render(); });
-  m.querySelector('#wd-ccs-go').addEventListener('click', function(){
-    var picks = [];
-    m.querySelectorAll('[data-ccs]:checked').forEach(function(c){ picks.push(scan.providers[Number(c.dataset.ccs)]); });
-    if (!picks.length) { toast('未选择任何供应商', false); return; }
-    var go = m.querySelector('#wd-ccs-go'); go.disabled = true; go.textContent = '导入中…';
-    api(apiBase + '/import', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ items:picks }) })
+  var drawDesc = function(){
+    var v = vendors.filter(function(x){ return x.id === cur; })[0] || {};
+    m.querySelector('#wd-ov-desc').innerHTML = esc(v.desc || (v.gateway ? '经本地网关透传厂商后端。' : '直连厂商 OpenAI 兼容端点。'));
+  };
+  drawGrid(''); drawDesc();
+  var qEl = m.querySelector('#wd-ov-q');
+  if (qEl) qEl.addEventListener('input', function(){ cur = vendors.some(function(v){ return v.id === cur; }) ? cur : vendors[0].id; drawGrid(this.value); });
+  var curVendor = function(){ return cur; };
+  if (autostart) setTimeout(function(){ var go = m.querySelector('#wd-ov-go'); if (go && !go.disabled && go.style.display !== 'none') go.click(); }, 150);
+  var ovDone = function(pr){
+    if (timer) clearInterval(timer);
+    main.innerHTML = '<span class="okc" style="font-weight:600">✓ 登录成功' + (pr && pr.account ? '：' + esc(pr.account) : '') + '</span>' +
+      '<div class="hint" style="margin-top:6px">已' + (pr && pr.updated ? '刷新该账号的登录令牌（就地更新）' : '创建供应商并注入模型') + '（客户端热加载）。模型在 WorkBuddy 对话框里按任务挑。</div>';
+    m.querySelector('.bf').innerHTML = '<button class="btn pri" data-done>完成</button>';
+    m.querySelector('[data-done]').addEventListener('click', function(){ closeModal(); state.models = null; if (state.tab === 'models') renderModels(); });
+    toast('厂商登录成功', true);
+  };
+  // 授权码通道 UI（Claude）：打开授权页 → 登录后从回调页复制 code#state → 粘贴提交换令牌
+  var buildAuthcodeUI = function(r){
+    main.innerHTML =
+      '<div class="hint">点「打开授权页」登录 Claude；登录成功后浏览器跳到回调页，页面显示一段 <b>code#state</b>（或仅 code）——整段复制粘贴到下面。</div>' +
+      '<div style="display:flex;gap:6px;justify-content:center;margin:8px 0">' +
+      '<button class="btn ghost" id="wd-ov-open">打开授权页</button></div>' +
+      '<div style="display:flex;gap:6px"><input id="wd-ov-code" class="lic-inp" placeholder="粘贴 code#state 或 code" style="flex:1"><button class="btn pri" id="wd-ov-exchange">提交</button></div>' +
+      '<div id="wd-ov-st" class="hint" style="margin-top:10px;text-align:center">等待粘贴授权码…</div>';
+    m.querySelector('.bf').innerHTML = '<button class="btn" data-x2>关闭</button>';
+    m.querySelector('[data-x2]').addEventListener('click', function(){ if (timer) clearInterval(timer); closeModal(); });
+    var stEl = m.querySelector('#wd-ov-st');
+    m.querySelector('#wd-ov-open').addEventListener('click', function(){ try { window.open(r.verifyUrl, '_blank'); } catch (_) {} });
+    m.querySelector('#wd-ov-exchange').addEventListener('click', function(){
+      var code = m.querySelector('#wd-ov-code').value.trim();
+      if (!code) { toast('先粘贴授权码', false); return; }
+      stEl.innerHTML = '<span class="spin"></span> 换取令牌并创建供应商…';
+      api('/api/models/oauth/exchange', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ loginId:r.loginId, code:code }) })
+        .then(function(pl){ if (pl.status === 'success' || pl.pid) ovDone(pl); else stEl.innerHTML = '<span class="errc">✗ ' + esc(pl.error || '换取失败') + '</span>'; })
+        .catch(function(e){ stEl.innerHTML = '<span class="errc">✗ ' + esc(e.message) + '</span>'; });
+    });
+  };
+  m.querySelector('#wd-ov-go').addEventListener('click', function(){
+    var btn = m.querySelector('#wd-ov-go');
+    btn.disabled = true; btn.textContent = '…';
+    api('/api/models/oauth/start', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ vendor:curVendor() }) })
       .then(function(r){
-        var okN = r.imported || 0;
-        toast(label + ' 导入：成功 ' + okN + ' · 跳过 ' + (r.skipped || 0) + '（重启 WorkBuddy 后可见）', okN > 0);
-        state.models = null;
-        m.querySelector('.bf').innerHTML = '<button class="btn pri" data-done>完成</button>';
-        m.querySelector('[data-done]').addEventListener('click', function(){ closeModal(); if (state.tab === 'models') renderModels(); });
+        btn.style.display = 'none';
+        if (r.mode === 'authcode') { buildAuthcodeUI(r); return; }
+        var vd = (state.models && state.models.oauthVendors || []).filter(function(v){ return v.id === r.vendor; })[0] || {};
+        var pasteHtml = vd.paste
+          ? '<div class="hint" style="margin-bottom:4px">已有令牌也可以直接粘贴（GitHub token，需含 Copilot 权限）：</div>' +
+            '<div style="display:flex;gap:6px"><input id="wd-ov-paste" class="lic-inp" type="password" placeholder="ghp_… / gho_…" style="flex:1"><button class="btn ghost" id="wd-ov-pastego">提交</button></div>'
+          : '';
+        main.innerHTML =
+          '<div class="hint">在浏览器打开 <b>' + esc(r.verifyUrl) + '</b> 并输入以下一次性代码：</div>' +
+          '<div class="ucode">' + esc(r.userCode) + '</div>' +
+          '<div style="display:flex;gap:6px;justify-content:center;margin-bottom:10px">' +
+          '<button class="btn ghost" id="wd-ov-copy">复制代码</button>' +
+          '<button class="btn ghost" id="wd-ov-open">打开授权页</button></div>' + pasteHtml +
+          '<div id="wd-ov-st" class="hint" style="margin-top:10px;text-align:center"><span class="spin"></span> 等待授权（最长 9 分钟）…</div>';
+        m.querySelector('.bf').innerHTML = '<button class="btn" data-x2>关闭</button>';
+        m.querySelector('[data-x2]').addEventListener('click', function(){ if (timer) clearInterval(timer); closeModal(); });
+        var stEl = m.querySelector('#wd-ov-st');
+        m.querySelector('#wd-ov-copy').addEventListener('click', function(){ copyText(r.userCode); toast('已复制：' + r.userCode, true); });
+        m.querySelector('#wd-ov-open').addEventListener('click', function(){ try { window.open(r.verifyUrl, '_blank'); } catch (_) {} });
+        var pastego = m.querySelector('#wd-ov-pastego');
+        if (pastego) pastego.addEventListener('click', function(){
+          var tok = m.querySelector('#wd-ov-paste').value.trim();
+          if (!tok) { toast('先粘贴令牌', false); return; }
+          stEl.innerHTML = '<span class="spin"></span> 校验令牌并创建供应商…';
+          api('/api/models/oauth/paste', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ vendor:r.vendor, token:tok }) })
+            .then(function(pr){ ovDone(pr); })
+            .catch(function(e){ stEl.innerHTML = '<span class="errc">✗ ' + esc(e.message) + '</span>'; });
+        });
+        var t0 = Date.now();
+        timer = setInterval(function(){
+          if (!document.body.contains(m)) { clearInterval(timer); return; }
+          api('/api/models/oauth/poll?loginId=' + encodeURIComponent(r.loginId)).then(function(pl){
+            if (pl.status === 'pending' && Date.now() - t0 < 540000) return;
+            clearInterval(timer);
+            if (pl.status === 'success') ovDone(pl);
+            else if (pl.status === 'error') stEl.innerHTML = '<span class="errc">✗ ' + esc(pl.error || '登录失败') + '</span>';
+            else stEl.innerHTML = '<span class="errc">✗ 授权超时，请重试</span>';
+          }).catch(function(){ /* 轮询瞬断：下一轮再试 */ });
+        }, 2000);
       })
-      .catch(function(e){ go.disabled = false; go.textContent = '导入所选'; toast('导入失败：' + e.message, false); });
+      .catch(function(e){ btn.disabled = false; btn.textContent = '开始登录'; main.innerHTML = '<div class="errc">✗ ' + esc(e.message) + '</div>'; });
   });
 }
 
@@ -2127,6 +2562,8 @@ function oauthFlow() {
           st.innerHTML = '<span class="errc">✗ ' + esc(p.error || '登录失败') + '</span>';
         } else if (p.status === 'expired') {
           st.innerHTML = '<span class="errc">✗ 授权超时，请重试</span>';
+        } else {
+          st.innerHTML = '<span class="errc">✗ 授权等待超时（5 分钟），请关闭后重试</span>'; // pending 撞上时限：明确报错而非永久转圈
         }
       }).catch(function(e){ clearInterval(timer); st.innerHTML = '<span class="errc">✗ 轮询失败：' + esc(e.message || '未知错误') + '</span>'; });
     }, 1500);
@@ -2332,7 +2769,7 @@ function switchFlow(id, btn, opts) {
           if (st1) { st1.className = 'step doing'; st1.querySelector('.sic').innerHTML = spin; }
           err.textContent = '已有切换正在进行（' + e.message + '），请等待其完成后再试';
         } else {
-          if (st1) { st1.className = 'step'; st1.querySelector('.sic').textContent = '✕'; st1.querySelector('.sic').style.color = 'var(--wr-t)'; }
+          if (st1) { st1.className = 'step'; st1.querySelector('.sic').innerHTML = ICONS.x; st1.querySelector('.sic').style.color = 'var(--wr-t)'; }
           err.textContent = '切换失败：' + e.message;
         }
         box.insertBefore(err, first);

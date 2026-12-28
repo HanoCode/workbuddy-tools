@@ -109,7 +109,23 @@ async function startInstance(entry) {
 async function stopInstance(entry) {
   const pid = (() => { try { return Number(fs.readFileSync(entry.pidFile, 'utf8').trim()); } catch (_) { return null; } })();
   if (!pid) return { ok: false, error: '无运行记录（pidfile 缺失）——可能由外部启动，请手动结束该进程' };
-  try { process.kill(pid, 'SIGTERM'); } catch (e) { return { ok: false, error: 'kill 失败: ' + e.message }; }
+  // 身份核验 1：端口 ping 报告的 pid 应与 pidfile 一致（陈旧 pidfile / 端口被无关进程占用时不误杀）
+  const live = await fetch(`http://127.0.0.1:${entry.apiPort}/api/ping`, { signal: AbortSignal.timeout(800) })
+    .then((r) => r.json()).catch(() => null);
+  if (live && live.ok && Number(live.pid) && Number(live.pid) !== pid) {
+    return { ok: false, error: `端口 ${entry.apiPort} 上是 pid ${live.pid}，与记录 ${pid} 不一致，拒绝误杀` };
+  }
+  // 身份核验 2（unix）：pidfile 陈旧且 pid 已被其它进程复用时拒绝 kill
+  if (process.platform !== 'win32') {
+    const cmd = await new Promise((res) => require('node:child_process').execFile('ps', ['-p', String(pid), '-o', 'command='], { timeout: 3000 }, (err, out) => res(err ? null : String(out || ''))));
+    if (cmd !== null && !/daemon[\\/]daemon\.js|watchdog\.js/.test(cmd)) {
+      return { ok: false, error: `pid ${pid} 已被其它进程占用（${cmd.slice(0, 60)}），拒绝误杀` };
+    }
+  }
+  try { process.kill(pid, 'SIGTERM'); } catch (e) {
+    if (String(e.message).includes('ESRCH')) return { ok: true, already: true }; // 进程已不存在 = 已停止
+    return { ok: false, error: 'kill 失败: ' + e.message };
+  }
   for (let i = 0; i < 8; i++) {
     await new Promise((r) => setTimeout(r, 500));
     const st = await statusOf(entry);

@@ -176,11 +176,13 @@ async function syncIncremental({ fromUid, toUid, sessionId, dryRun = true, confi
   if (result.appended > 0) {
     const bak = `${dstPath}.sync-bak-${Date.now()}`;
     await fsp.copyFile(dstPath, bak);
-    atomicWrite(dstPath, result.content, 0o644);
+    atomicWrite(dstPath, result.content, 0o600);
     try {
       const db = new DatabaseSync(DB_FILE);
       try { db.prepare('UPDATE sessions SET updated_at = ? WHERE id = ?').run(Date.now(), dstId); } finally { db.close(); }
     } catch (_) {}
+    // 脏索引登记：本次增量同步的目标副本标记为待校验
+    try { require('./session-maint.js').dirtyMarkBatch(String(toUid), [dstId], 'sessionUpdated'); } catch (_) {}
     log('session-sync', `增量同步 uid=${String(fromUid).slice(0, 8)}…→${String(toUid).slice(0, 8)}… 追加 ${result.appended} 条`);
   }
   return { ok: true, dryRun: false, fromUid, toUid, srcId, dstId, appended: result.appended, common: result.common };
@@ -208,4 +210,25 @@ function cleanupLinks({ dryRun = true, confirm = false } = {}) {
   return { ok: true, dryRun: false, count: remove.length };
 }
 
-module.exports = { KEEP_FILE, stableStringify, fingerprint, parseJsonl, compareContent, appendMissingLines, links, compareGroup, syncIncremental, cleanupLinks };
+// 清理增量同步备份（.sync-bak-<ts>）：每次真实同步都会整份拷贝目标文件，不清理会无限累积
+function pruneBackups(keepDays = 7) {
+  let removed = 0;
+  try {
+    const cutoff = Date.now() - Math.max(1, Math.min(90, Math.round(Number(keepDays) || 7))) * 86400000;
+    const walk = (dir) => {
+      let entries; try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) { return; }
+      for (const e of entries) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) { walk(full); continue; }
+        if (e.isFile() && /\.sync-bak-\d+$/.test(e.name)) {
+          const ts = Number(e.name.match(/\.sync-bak-(\d+)$/)[1]);
+          if (Number.isFinite(ts) && ts < cutoff) { try { fs.unlinkSync(full); removed++; } catch (_) {} }
+        }
+      }
+    };
+    if (fs.existsSync(PROJECTS_DIR)) walk(PROJECTS_DIR);
+  } catch (_) {}
+  return removed;
+}
+
+module.exports = { KEEP_FILE, stableStringify, fingerprint, parseJsonl, compareContent, appendMissingLines, links, compareGroup, syncIncremental, cleanupLinks, pruneBackups };

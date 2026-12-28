@@ -133,7 +133,14 @@ async function stop(cfg) {
   const pid = lockPid(cfg);
   if (pidAlive(pid)) {
     try { process.kill(pid, 'SIGTERM'); } catch (_) {}
-    await waitFor(async () => !pidAlive(pid), 12, 500);
+    const gone = await waitFor(async () => !pidAlive(pid), 12, 500);
+    if (!gone) {
+      // SIGTERM 6s 未退出（如卡在同步大 IO）→ 升级 SIGKILL，而不是照常报成功
+      console.log(`… SIGTERM 未退出，升级 SIGKILL（pid ${pid}）`);
+      try { process.kill(pid, 'SIGKILL'); } catch (_) {}
+      const gone2 = await waitFor(async () => !pidAlive(pid), 8, 250);
+      if (!gone2) { console.error(`✗ daemon 停止失败（pid ${pid} 仍存活）`); return 1; }
+    }
     console.log(`✓ daemon 已停止（pid ${pid}）`);
   } else {
     console.log('daemon 未在运行');
@@ -173,7 +180,7 @@ async function status(cfg) {
   console.log(`面板注入    ${st && st.cdp ? (st.cdp.injected ? '已注入' : '未注入') : '—'}`);
   console.log(`数据目录    ${cfg.dataDir}`);
   console.log(`状态页      http://127.0.0.1:${cfg.port}/console`);
-  return 0;
+  return st ? 0 : 1; // daemon 未运行时退出码 1，便于脚本判定
 }
 
 async function dev(cfg) {
@@ -209,7 +216,18 @@ async function watchdog(cfg, action) {
 }
 
 async function main() {
-  const argv = process.argv.slice(2).filter((a) => !a.startsWith('--'));
+  const raw = process.argv.slice(2);
+  // --help/-h 会被下方的 -- 过滤器剥掉并落到 status 探测——显式拦截
+  if (raw.includes('-h') || raw.includes('--help') || raw.includes('help')) {
+    console.log('用法: node bin/wdctl.js start|stop|status|dev|watchdog [--profile=cn|ai]');
+    console.log('  start      启动 daemon（自动引导客户端 + 注入面板）');
+    console.log('  stop       停止 daemon 并以普通模式重启客户端');
+    console.log('  status     平台 / 端口 / 注入 / 数据目录（daemon 未运行时退出码 1）');
+    console.log('  dev        开发模式（node --watch）');
+    console.log('  watchdog start|stop|status    守护进程管理（异常退出指数退避重启）');
+    return 0;
+  }
+  const argv = raw.filter((a) => !a.startsWith('--'));
   const cmd = argv[0] || 'status';
   const cfg = resolveConfig();
   if (cmd === 'start') return start(cfg);

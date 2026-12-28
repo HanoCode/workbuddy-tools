@@ -104,7 +104,7 @@ sh scripts/wdctl.sh watchdog start|stop|status   # 守护：异常退出指数�
 bash scripts/relaunch-with-cdp.sh       # macOS 原有入口（仍可用）
 sbin/pack.sh       # 打包三平台 zip + 各自 SHA-256
 sbin/release.sh    # 发布 tag + GitHub Release（上传全部平台资产）
-npm test           # 离线单元测试（15 组，临时目录合成数据）
+npm test           # 离线单元测试（31 组：15 功能 + 7 跨平台矩阵 + 9 回归）
 ```
 
 状态页：`http://127.0.0.1:47832/console`
@@ -152,6 +152,24 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 12. 成长补缺：`POST /api/growth/plus` 单账号验证；`autoNightOwl` 默认关。
 13. 分组 / 回收站 / 配置包：`GET /api/config-pack/export` 核对无凭据后导入。
 
+### 跨平台验证矩阵（v0.3.1）
+
+本机 macOS 无 Windows/Linux 实机，采用「平台注入（子进程伪造 `process.platform` + 对应环境变量）+ 发布产物实跑」覆盖三平台分支。`npm test` 31 组（含 7 组矩阵与 9 组回归）为可复现部分。
+
+| 已实测项 | Windows | Linux | macOS |
+|---|---|---|---|
+| 应用支持根 / 扩展数据根 / 登录凭据 / 应用级凭据目录 | `%APPDATA%`、`%LOCALAPPDATA%` | `$XDG_CONFIG_HOME`、`$XDG_DATA_HOME` | `~/Library/Application Support` |
+| 客户端候选与自动发现（构造安装目录 + 可执行文件） | `%LOCALAPPDATA%/Programs` → `WorkBuddy.exe` | `~/.local/share`、`/opt` 且仅收 +x 文件 | `*.app` 束 |
+| 自启分支 | schtasks（任务名 / `cmd.exe /c` 命令） | systemd user unit（`[Unit]` / `ExecStart` / `WantedBy`） | launchd |
+| 客户端进程判定 | `powershell.exe` 按 `ExecutablePath` 精确匹配；空输出不误判为运行 | `ps`/`pgrep` | `ps`/`pgrep` |
+| 统一入口 `bin/wdctl.js status`（注入平台实跑） | `平台 win32`，默认数据根 `%APPDATA%/WorkDaddy` | `平台 linux`，默认数据根 `$XDG_CONFIG_HOME/WorkDaddy` | 实机常驻 daemon v0.3.1 |
+| 包内根入口实跑 | `.cmd` 静态校验（无 `cmd.exe`） | `sh status.sh` 通过 | `sh status.sh` 通过 |
+| 产物校验 | 6 个 `.cmd` 纯 CRLF / ASCII、括号配对、`cd` 基准与 Node 查找链 | 3 个根 `.sh` 可执行位 + `sh -n` | 同左 |
+
+产物与发布资产：三包各 66 个文件 / 48 个 JS，公共源码逐字节一致；包内全部 JS 通过 `node --check`；SHA-256 与本地 zip 匹配；下载 v0.3.1 Release 的 3 个 zip 逐条目比对均 66/66 一致（zip 哈希差异仅来自条目时间戳）。
+
+**边界（仍需实机）**：`cmd.exe` / `powershell.exe` / `schtasks` 与 `systemctl --user` 未真实执行；平台注入不改变 Node `path` 模块实现（本机为 posix），Windows 反斜杠路径由 `path.win32` 语义与官方布局约定保证。
+
 ## 排障：面板显示「无法连接本地服务」
 
 ```bash
@@ -164,6 +182,18 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.pl
 ```
 
 面板断连后自动退避重连（2s→20s），daemon 恢复无需刷新页面。
+
+## 激活与 Pro 功能
+
+基础功能永久免费（账号池管理、切换、单账号手动签到、健康巡检、会话维护、模型管理、自动更新——全部手动能力）。**无人值守自动化**为 Pro 能力，需一次激活（永久有效，无到期、无续期、版本更新不触发重验）：
+
+- 自动签到调度、奖励巡收、成长补缺 / 夜猫子、令牌 / 活跃保活的定时执行
+- 批量签到（`wd checkin` 全池）、号池加密导出/导入（跨机迁移）、配置包
+- WorkBuddy 家族多实例管理、会话增量同步、积分用量云同步
+
+**激活方式**：关注公众号 **科技毒瘤君** → 发送关键词 → 整段粘贴验证码。客户端面板「账号」页有激活卡片（可收起，不打扰）；CLI 用 `wd activate <验证码>`。
+
+设计原则（防打扰）：不弹窗、激活后界面无痕迹、未激活不锁死任何已有功能（免费层永远可用，最坏情况就是回落免费层）；源码自建构建（`daemon/license.js` 未嵌入公钥）默认全功能开放、激活 UI 不出现。
 
 ## 邀请好友
 

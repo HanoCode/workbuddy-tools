@@ -187,7 +187,7 @@ function readBackupAccountBrief(uid) {
     type: a.type || 'personal',
     editionType: a.editionType || 'free',
     isPro: a.isPro === true || a.isPro === 'True',
-    isAdmin: a.isAdmin === true || a.isAdmin === 'False' ? false : false,
+    isAdmin: a.isAdmin === true || a.isAdmin === 'True',
     enterpriseId: a.enterpriseId || '',
   };
 }
@@ -211,11 +211,12 @@ function startWatching(scheduleBackup) {
     if (timer) return;
     timer = setTimeout(() => { timer = null; scheduleBackup(why); }, 1500);
   };
-  try {
-    fs.watch(extensionAuth, { persistent: true }, (_ev, file) => {
-      if (file && String(file).startsWith('workbuddy-desktop.info')) schedule('auth-watch');
-    });
-  } catch (e) { log('pool', `fs.watch 失败：${e.message}（已降级为轮询）`); }
+    try {
+      fs.watch(extensionAuth, { persistent: true }, (_ev, file) => {
+        // 覆盖全部 profile 的登录文件变体（workbuddy-desktop.info / -ai / codebuddy-desktop 等）
+        if (file && /\.info/.test(String(file))) schedule('auth-watch');
+      });
+    } catch (e) { log('pool', `fs.watch 失败：${e.message}（已降级为轮询）`); }
   // 兜底轮询（watch 丢失事件时仍能捕获）
   setInterval(() => schedule('poll'), 60_000);
   return schedule;

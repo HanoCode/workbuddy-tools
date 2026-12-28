@@ -48,6 +48,19 @@ function dirtyMark(uid, sessionId, event = 'sessionUpdated', at = Date.now()) {
   dirtyWrite(st);
   return marker;
 }
+// 批量标记（会话保留/分支/增量同步后调用，一次落盘；让脏索引成为真实被写入的特性）
+function dirtyMarkBatch(uid, sessionIds, event = 'copyKept', at = Date.now()) {
+  if (!uid || !Array.isArray(sessionIds) || !sessionIds.length) return 0;
+  const st = dirtyRead();
+  const acc = st.accounts[uid] || (st.accounts[uid] = { initialized: false, sessions: {} });
+  for (const id of sessionIds) {
+    if (!id) continue;
+    const prev = acc.sessions[id];
+    acc.sessions[id] = { at, event: prev && prev.event === 'sessionSynced' ? 'sessionSynced' : String(event).slice(0, 40) };
+  }
+  dirtyWrite(st);
+  return sessionIds.length;
+}
 function dirtyClear(uid, sessionId) {
   const st = dirtyRead();
   const acc = st.accounts[uid]; if (!acc || !acc.sessions[sessionId]) return false;
@@ -98,7 +111,7 @@ function rendererApplyExpr(uid, ids) {
         const r = await c.pin(id);
         if (r && r.errorCode) return { ok:false, error:'pin-failed' };
       }
-      return { ok:true, pinned: want.filter(id => have.has(id) || true) };
+      return { ok:true, pinned: [...want] };
     } catch (e) { return { ok:false, error:String(e && e.message || e) }; }
   })()`;
 }
@@ -326,7 +339,8 @@ function inspectCopies(opts = {}) {
   });
   const summary = {};
   for (const i of items) summary[i.status] = (summary[i.status] || 0) + 1;
-  return { total: items.length, summary, items: items.filter((i) => i.status !== 'ok').slice(0, 100), okCount: summary.ok || 0, truncated };
+  const nonOk = items.filter((i) => i.status !== 'ok');
+  return { total: items.length, summary, items: nonOk.slice(0, 100), okCount: summary.ok || 0, truncated, nonOkTotal: nonOk.length };
 }
 
 function rebuildCopyFromSource(triple, sourceText) {
@@ -359,7 +373,7 @@ function repairCopies(opts = {}) { return withUidLock('#store', () => repairCopi
 function repairCopiesInner({ dryRun = false } = {}) {
   // 修复巡检同样要限时：同步扫描不能长时间卡住 daemon 事件循环；缓存逐步累积，重复执行即可补全
   const ins = inspectCopies({ maxMs: 10000 });
-  const out = { dryRun, total: ins.total, checked: ins.total, repaired: [], reported: [] };
+  const out = { dryRun, total: ins.total, checked: ins.total, nonOk: ins.nonOkTotal, repaired: [], reported: [] };
   const triples = listCopyTriples();
   const lineage = readJson(KEEP_FILE, {}) || {};
   let lineageChanged = false;
@@ -378,7 +392,10 @@ function repairCopiesInner({ dryRun = false } = {}) {
       const hit = findJsonl(t.newId);
       if (hit) {
         fs.mkdirSync(REPAIR_BACKUP_DIR, { recursive: true, mode: 0o700 });
-        try { fs.renameSync(hit.file, path.join(REPAIR_BACKUP_DIR, `${t.newId}.orphan.jsonl`)); } catch (_) { continue; }
+        // 时间戳命名：不静默覆盖同 id 的旧隔离备份；索引失效防 TTL 内误报
+        try { fs.renameSync(hit.file, path.join(REPAIR_BACKUP_DIR, `${t.newId}.${Date.now()}.orphan.jsonl`)); invalidateJsonlIndex(); } catch (_) { continue; }
+        const adir = path.join(PROJECTS_DIR, hit.slug, t.newId);
+        try { if (fs.existsSync(adir)) fs.renameSync(adir, path.join(REPAIR_BACKUP_DIR, `${t.newId}.${Date.now()}.orphan.dir`)); } catch (_) {}
       }
       if (lineage[t.sourceId]) { delete lineage[t.sourceId][t.targetUid]; if (!Object.keys(lineage[t.sourceId]).length) delete lineage[t.sourceId]; }
       delete lineage[t.newId]; lineageChanged = true;
@@ -389,12 +406,13 @@ function repairCopiesInner({ dryRun = false } = {}) {
   }
   if (lineageChanged) atomicWrite(KEEP_FILE, JSON.stringify(lineage), 0o600);
   if (ins.truncated) out.note = '巡检未全覆盖（限时预算），可再次执行以补全';
+  else if (ins.nonOkTotal > ins.items.length) out.note = `非 ok 副本共 ${ins.nonOkTotal}，本轮仅处理前 ${ins.items.length}（上限 100），可再次执行以补全`;
   if (out.repaired.length && !dryRun) log('repair', `副本修复：${out.repaired.map((x) => x.action).join(', ')}`);
   return { ok: true, ...out };
 }
 
-// 定时清理：脏索引超 days 天移除；置顶 cached/pending/delivered 每账号上限裁剪（防长期增长）
-function pruneState({ days = 14, maxIds = 200 } = {}) {
+// 定时清理：脏索引超 days 天移除；置顶每账号上限裁剪；修复备份区超 30 天清理
+function pruneState({ days = 14, maxIds = 200, backupDays = 30 } = {}) {
   const cut = Date.now() - days * 86400000;
   let removed = 0;
   const d = dirtyRead(); let dc = false;
@@ -404,7 +422,6 @@ function pruneState({ days = 14, maxIds = 200 } = {}) {
   }
   if (dc) dirtyWrite(d);
   const p = pinsRead(); let pc = false;
-  if (p.pinned && Object.keys(p.pinned).length === 0) { /* 空对象无影响 */ }
   for (const k of ['pinned', 'pending', 'delivered']) {
     for (const [uid, ids] of Object.entries(p[k] || {})) {
       const arr = Array.isArray(ids) ? ids : [];
@@ -413,11 +430,21 @@ function pruneState({ days = 14, maxIds = 200 } = {}) {
     }
   }
   if (pc) pinsWrite(p);
+  // 修复备份区（隔离的损坏副本）超过 backupDays 天清理，不再无限累积
+  try {
+    if (fs.existsSync(REPAIR_BACKUP_DIR)) {
+      const bcut = Date.now() - Math.max(7, Math.round(Number(backupDays) || 30)) * 86400000;
+      for (const f of fs.readdirSync(REPAIR_BACKUP_DIR)) {
+        const full = path.join(REPAIR_BACKUP_DIR, f);
+        try { const st = fs.statSync(full); if (st.mtimeMs < bcut) { fs.rmSync(full, { recursive: true, force: true }); removed++; } } catch (_) {}
+      }
+    }
+  } catch (_) {}
   return removed;
 }
 
 module.exports = {
-  dirtyList, dirtyMark, dirtyClear, dirtyMarkBaseline,
+  dirtyList, dirtyMark, dirtyMarkBatch, dirtyClear, dirtyMarkBaseline,
   pinsState, pinsRefreshFromRenderer, pinsEnqueueForSwitch, pinsFlush,
   repairMissingWorkspaceDirs,
   inspectCopies, repairCopies,

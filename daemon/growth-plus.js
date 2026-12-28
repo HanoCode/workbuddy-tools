@@ -9,7 +9,7 @@ const path = require('node:path');
 const { DATA_DIR } = require('./core.js');
 
 const STATE_FILE = path.join(DATA_DIR, 'growth-plus-state.json');
-const BENIGN = /已领取|已兑换|已过期|未达到|条件不足|不在活动期|次数不足|无需补签|不可补签|连续登录天数不足/i;
+const BENIGN = /已领取|已兑换|已过期|未达到|条件不足|不在活动期|次数不足|无需补签|不可补签|连续登录天数不足|already claimed|already redeemed|already accepted|limit reached|not eligible|not in activity/i;
 
 function readState() { return readJson(STATE_FILE, {}) || {}; }
 function writeState(s) { atomicWrite(STATE_FILE, JSON.stringify(s, null, 2), 0o600); }
@@ -95,38 +95,46 @@ async function makeupIfNeeded(uid) {
 // 夜猫子窗口任务：23:00–08:00（北京时间），仅未达标时走 ACP 云端会话激活并回读热力图
 async function nightOwl(uid, { force = false, model } = {}) {
   if (!force && !inNightOwlWindow()) return { uid, ok: true, skipped: true, reason: '不在夜猫子窗口（北京时间 23:00–08:00）' };
-  const st = readState();
-  const today = verify.todayStr(beijingNow());
-  const key = `${uid}:${today}`;
-  if (!force && st.lastNightOwl && st.lastNightOwl[key]) return { uid, ok: true, skipped: true, reason: '今日已执行' };
-  const tk = await adapter.officialJson({ uid, endpoint: 'tasks' });
-  if (tk.ok) {
-    const list = Array.isArray(tk.data) ? tk.data : (tk.data.tasks || tk.data.list || []);
-    const night = list.find((t) => /night|owl|夜猫/i.test(String(t.task_code || t.code || t.title || '')));
-    if (night && (night.accept_status === 'completed' || night.accept_status === 'claimed' || night.claimed_at)) {
-      return { uid, ok: true, skipped: true, reason: '夜猫子任务已达标' };
+  // 专用锁串行化「去重检查 → 激活 → 记账」全程；键名区别于 uid 锁，避免与 growth-keepalive.runOnce 的 uid 锁重入死锁
+  return withUidLock('#nightowl-state', async () => {
+    const st = readState();
+    const today = verify.todayStr(beijingNow());
+    const key = `${uid}:${today}`;
+    if (!force && st.lastNightOwl && st.lastNightOwl[key]) return { uid, ok: true, skipped: true, reason: '今日已执行' };
+    const tk = await adapter.officialJson({ uid, endpoint: 'tasks' });
+    if (tk.ok) {
+      const list = Array.isArray(tk.data) ? tk.data : (tk.data.tasks || tk.data.list || []);
+      const night = list.find((t) => /night|owl|夜猫/i.test(String(t.task_code || t.code || t.title || '')));
+      if (night && (night.accept_status === 'completed' || night.accept_status === 'claimed' || night.claimed_at)) {
+        return { uid, ok: true, skipped: true, reason: '夜猫子任务已达标' };
+      }
     }
-  }
-  const ka = await require('./growth-keepalive.js').runOnce([uid], { force: true, model });
-  const v = await verify.verifyHeatmapToday(uid);
-  const detail = (ka.results || []).find((x) => x.uid === uid) || {};
-  st.lastNightOwl = { [key]: Date.now() };
-  writeState(st);
-  return { uid, ok: !!(detail.ok || v.verified), status: v.status, verified: v.verified, activated: !!detail.activated, error: detail.error };
+    const ka = await require('./growth-keepalive.js').runOnce([uid], { force: true, model });
+    const v = await verify.verifyHeatmapToday(uid);
+    const detail = (ka.results || []).find((x) => x.uid === uid) || {};
+    // 单键记账并重读最新状态：整体覆盖会清掉其他账号的当日记录，导致反复真实激活
+    const st2 = readState();
+    if (!st2.lastNightOwl || typeof st2.lastNightOwl !== 'object') st2.lastNightOwl = {};
+    st2.lastNightOwl[key] = Date.now();
+    writeState(st2);
+    return { uid, ok: !!(detail.ok || v.verified), status: v.status, verified: v.verified, activated: !!detail.activated, error: detail.error };
+  });
 }
 
 // 组合补缺巡收（供调度器可选启用；默认仅活动任务与补签，不含高消耗活跃/夜猫子）
 async function sweepAll(uid, { activityTasks = true, makeup = true, activityReport = false, night = false, campaignCodes = [] } = {}) {
-  return withUidLock(uid, async () => {
-    const out = { uid, ok: true, steps: {} };
-    if (activityTasks) out.steps.activityTasks = await sweepActivityTasks(uid, { campaignCodes });
-    if (makeup) out.steps.makeup = await makeupIfNeeded(uid);
-    if (activityReport) out.steps.activityReport = await reportActivity(uid);
-    if (night) out.steps.nightOwl = await nightOwl(uid);
-    out.ok = Object.values(out.steps).every((s) => s && s.ok !== false && s.status !== 'AUTH_EXPIRED');
-    log('growth-plus', `补缺巡收 uid=${String(uid).slice(0, 8)}… ok=${out.ok}`);
-    return out;
+  const out = await withUidLock(uid, async () => {
+    const o = { uid, ok: true, steps: {} };
+    if (activityTasks) o.steps.activityTasks = await sweepActivityTasks(uid, { campaignCodes });
+    if (makeup) o.steps.makeup = await makeupIfNeeded(uid);
+    if (activityReport) o.steps.activityReport = await reportActivity(uid);
+    return o;
   });
+  // night 阶段在 uid 锁外执行：nightOwl 自带独立锁，且内部 runOnce 会取同一 uid 锁，锁内调用会同键死锁
+  if (night) { try { out.steps.nightOwl = await nightOwl(uid); } catch (e) { out.steps.nightOwl = { uid, ok: false, error: e.message }; } }
+  out.ok = Object.values(out.steps).every((s) => s && s.ok !== false && s.status !== 'AUTH_EXPIRED');
+  log('growth-plus', `补缺巡收 uid=${String(uid).slice(0, 8)}… ok=${out.ok}`);
+  return out;
 }
 
 module.exports = { STATE_FILE, beijingNow, inNightOwlWindow, parseActivityTasks, reportActivity, sweepActivityTasks, makeupIfNeeded, nightOwl, sweepAll };

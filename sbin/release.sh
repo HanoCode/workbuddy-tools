@@ -20,8 +20,18 @@ for PLATFORM in $PLATFORMS; do
   ASSETS+=("$ASSET" "$ASSET.sha256")
 done
 
-# Tag（指向已提交内容）
-git -C "$DIR" tag -f "$TAG"
+# Tag：已存在且指向不同提交时报错（tag -f 强移 + 普通 push 会静默失败、远端仍指旧版）
+if git -C "$DIR" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
+  HEAD_SHA=$(git -C "$DIR" rev-parse HEAD)
+  TAG_SHA=$(git -C "$DIR" rev-parse "$TAG")
+  if [ "$HEAD_SHA" != "$TAG_SHA" ]; then
+    echo "✗ tag $TAG 已存在且指向 $TAG_SHA（HEAD=$HEAD_SHA）。确认覆盖请手动执行：git tag -f $TAG && git push -f origin $TAG"
+    exit 1
+  fi
+  echo "tag $TAG 已指向当前 HEAD，复用"
+else
+  git -C "$DIR" tag "$TAG"
+fi
 git -C "$DIR" push origin "$TAG" 2>/dev/null || echo "（未配置远端，跳过 push；发布仍可继续）"
 
 # GitHub Release
@@ -43,7 +53,8 @@ NOTES="$DIR/dist/RELEASE-NOTES-$VERSION.md"
   echo "AGPL-3.0 · 与 WorkBuddy/CodeBuddy 官方无隶属 · 不提供批量注册"
 } > "$NOTES"
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
-  gh release create "$TAG" "${ASSETS[@]}" --title "$TAG" --notes-file "$NOTES"
+  # bash 3.2 + set -u 下空数组展开会 unbound variable（1c750ec 同类隐患）：展开加存在性守卫
+  gh release create "$TAG" ${ASSETS[@]+"${ASSETS[@]}"} --title "$TAG" --notes-file "$NOTES"
   echo "✓ Release 已发布: ${TAG}（${#ASSETS[@]} 个资产）"
 else
   echo "（未检测到 gh CLI 或未登录）手动发布："

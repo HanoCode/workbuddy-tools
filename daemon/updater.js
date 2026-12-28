@@ -23,6 +23,7 @@ const MAX_ARCHIVE_BYTES = 100 * 1024 * 1024;
 function config() { return { feed: '', autoUpdate: false, pubkey: '', ...(readJson(CONFIG_FILE, {}) || {}) }; }
 function setConfig(patch) {
   const next = { ...config(), ...(patch || {}) };
+  next.feed = next.feed == null ? '' : String(next.feed); // feed:null 不再抛 TypeError（next.feed.length）
   if (next.feed && !/^https:\/\//i.test(next.feed)) return { ok: false, error: '更新清单必须是 HTTPS 地址' };
   if (next.feed.length > 500) return { ok: false, error: 'feed 过长' };
   if (next.pubkey) {
@@ -50,10 +51,17 @@ function currentVersion() {
   try { return require('../package.json').version || '0.0.0'; } catch (_) { return '0.0.0'; }
 }
 function cmpSemver(a, b) {
-  const pa = String(a || '0').replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
-  const pb = String(b || '0').replace(/^v/, '').split(/[.-]/).map((x) => parseInt(x, 10) || 0);
-  for (let i = 0; i < 3; i++) { if ((pa[i] || 0) !== (pb[i] || 0)) return (pa[i] || 0) - (pb[i] || 0); }
-  return 0;
+  const split = (s) => {
+    const m = /^v?(\d+)\.(\d+)\.(\d+)(?:[-+]([0-9A-Za-z.-]+))?$/.exec(String(s || '').trim());
+    return m ? [Number(m[1]), Number(m[2]), Number(m[3]), m[4] || null] : [0, 0, 0, null];
+  };
+  const pa = split(a), pb = split(b);
+  for (let i = 0; i < 3; i++) { if (pa[i] !== pb[i]) return pa[i] - pb[i]; }
+  // 预发布（1.0.0-beta）小于同号正式版（1.0.0），不再视为相等
+  if (pa[3] === pb[3]) return 0;
+  if (pa[3] === null) return 1;
+  if (pb[3] === null) return -1;
+  return String(pa[3]).localeCompare(String(pb[3]));
 }
 
 async function fetchManifest(feed) {
@@ -138,6 +146,7 @@ function copyRecursive(src, dest) {
   } else if (st.isFile()) {
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.copyFileSync(src, dest);
+    try { fs.chmodSync(dest, st.mode & 0o777); } catch (_) {} // 保留可执行位（sbin/*.sh 以裸路径调用）
   }
 }
 
@@ -149,13 +158,24 @@ function apply() {
   const backupDir = path.join(verDir, 'backup');
   const journalFile = JOURNAL;
   try {
-    // 预检：暂存的 JS 必须通过语法检查，坏包不覆盖现有代码
+    // 预检：暂存的 JS 必须通过语法检查，坏包不覆盖现有代码。
+    // 清单条目多为目录（daemon/panel/...）：递归收集其中全部 .js/.cjs 逐个 --check
+    // （原实现只匹配带 .js 后缀的清单条目本身，默认清单下一份 JS 都检查不到）
+    const jsFiles = [];
+    const collect = (p) => {
+      const st = fs.lstatSync(p);
+      if (st.isSymbolicLink()) return;
+      if (st.isDirectory()) { for (const n of fs.readdirSync(p)) collect(path.join(p, n)); }
+      else if (st.isFile() && /\.(c?js)$/i.test(p)) jsFiles.push(p);
+    };
     for (const f of staged.files) {
-      if (!/\.(c?js)$/i.test(f)) continue;
       const src = path.join(staged.stageRoot, f);
       if (!fs.existsSync(src)) continue;
+      collect(src);
+    }
+    for (const src of jsFiles) {
       try { execFileSync(process.execPath, ['--check', src], { stdio: 'pipe', timeout: 15000 }); }
-      catch (e) { return { ok: false, error: `预检失败（${f} 语法错误）: ${String((e.stderr || e.message || '')).slice(0, 160)}` }; }
+      catch (e) { return { ok: false, error: `预检失败（${path.relative(staged.stageRoot, src)} 语法错误）: ${String((e.stderr || e.message || '')).slice(0, 160)}` }; }
     }
     fs.rmSync(backupDir, { recursive: true, force: true }); fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });
     const journal = { from: currentVersion(), to: staged.version, at: Date.now(), files: staged.files, backupDir, stageRoot: staged.stageRoot, backuped: [], applied: [] };

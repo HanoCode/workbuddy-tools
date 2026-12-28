@@ -13,6 +13,8 @@ const STATE_FILE = path.join(core.DATA_DIR, 'free-quota-state.json');
 const CATALOG_FILE = path.join(core.DATA_DIR, 'free-quota-catalog.json');
 const DEFAULT_TTL = 5 * 60 * 1000;     // 额度快照 5 分钟
 const CATALOG_TTL = 60 * 60 * 1000;    // 活动目录 1 小时
+const RESET_GRACE_MS = 10 * 60 * 1000; // 重置点已过的宽限窗：窗内快照按短 TTL 自愈重查
+const RESET_TTL = 60 * 1000;           // 宽限窗内的快照 TTL
 const BATCH_SIZE = 20;
 
 // C 兜底：官方产品配置端点改版/暂不可用时仍能查询已知限时免费模型
@@ -34,8 +36,9 @@ function clampNum(v, fallback = 0) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-// reset_at 可能是 Unix 秒或毫秒，统一归一化为毫秒；0 表示无重置周期
+// reset_at 可能是 Unix 秒或毫秒（也防御性兼容 ISO 字符串），统一归一化为毫秒；0 表示无重置周期
 function normalizeReset(raw) {
+  if (typeof raw === 'string' && raw.trim()) { const p = Date.parse(raw.trim()); if (Number.isFinite(p)) return p; }
   const n = clampNum(raw, 0);
   if (n <= 0) return 0;
   return n < 1e11 ? n * 1000 : n;
@@ -144,7 +147,8 @@ async function queryUid(uid, modelIds, cat) {
     if (!r.ok) {
       out.authFailed = !!r.authFailed;
       out.error = r.error || '查询失败';
-      out.ok = false;
+      // 已成功批次保留结果（partial），不再因后续批次失败丢弃整账号数据
+      if (out.models.length) { out.ok = true; out.partial = true; out.error = `${out.error}（后续批次失败，仅返回已获取 ${out.models.length} 行）`; }
       return out;
     }
     const rows = (r.data && Array.isArray(r.data.models)) ? r.data.models : [];
@@ -182,8 +186,17 @@ function summarize(accounts) {
   return s;
 }
 
+// 缓存里存在「剩余为 0 且重置点刚过」的模型 → 快照大概率过期（官方侧已恢复但未重查），
+// 用短 TTL 触发一次自愈重查；宽限窗外回到正常节拍，避免服务端长期滞后时打高频查询
+function hasFreshlyPassedReset(snap) {
+  if (!snap || !Array.isArray(snap.accounts)) return false;
+  const t = Date.now();
+  return snap.accounts.some((a) => a && a.ok && (a.models || []).some((m) => m && m.remaining <= 0 && m.resetAt && m.resetAt <= t && t - m.resetAt < RESET_GRACE_MS));
+}
+
 async function snapshot({ refresh = false, ttlMs = DEFAULT_TTL, uid = null } = {}) {
-  const fresh = mem && Date.now() - mem.at < ttlMs;
+  const effTtl = (!refresh && hasFreshlyPassedReset(mem)) ? Math.min(ttlMs, RESET_TTL) : ttlMs;
+  const fresh = mem && Date.now() - mem.at < effTtl;
   if (uid) {
     if (fresh && !refresh) {
       const hit = (mem.accounts || []).find((a) => a.uid === uid);
@@ -237,16 +250,4 @@ async function snapshot({ refresh = false, ttlMs = DEFAULT_TTL, uid = null } = {
   return inFlight;
 }
 
-// 供账号 tab 胶囊快速取数（读缓存，不触发网络请求）
-function byUid(uid) {
-  const st = mem || core.readJson(STATE_FILE, null);
-  if (!st || !Array.isArray(st.accounts)) return null;
-  return st.accounts.find((a) => a.uid === uid) || null;
-}
-
-// 供调度器定期刷新（静默，失败不抛）
-async function backgroundRefresh() {
-  try { await snapshot({ refresh: true }); } catch (e) { core.log('free-quota', '后台刷新失败: ' + e.message); }
-}
-
-module.exports = { snapshot, catalog, byUid, backgroundRefresh, parseCatalog, queryUid, summarize, normalizeReset, STATE_FILE, DEFAULT_TTL };
+module.exports = { snapshot, catalog, parseCatalog, queryUid, summarize, normalizeReset, STATE_FILE, DEFAULT_TTL };

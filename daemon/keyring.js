@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { IS_MAC, log } = require('./core.js');
+const { IS_MAC, log, atomicWrite } = require('./core.js');
 
 const CACHE = { key: null, failAt: 0, failReason: '' };
 const RETRY_MS = 60000;
@@ -45,7 +45,7 @@ function staticKey() {
     if (!fs.existsSync(exe)) continue;
     const r = require('node:child_process').spawnSync(exe, [SELF_FILE, '--wd-key-print'], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-      timeout: 15000, encoding: 'utf8',
+      timeout: 8000, encoding: 'utf8', // 同步调用会阻塞 daemon 事件循环：候选通常 ≤3 个、成功结果已缓存
     });
     const m = r.stdout && r.stdout.match(/WD_KEY ([A-Za-z0-9+/=]+)/);
     if (m) {
@@ -121,12 +121,18 @@ function credentialsForUid(uid) {
   if (isEnvelope(auth.accessToken)) {
     const d = decryptAuthJson({ accessToken: auth.accessToken, refreshToken: auth.refreshToken });
     out.accessToken = d.accessToken; out.refreshToken = d.refreshToken;
+  } else if (isEnvelope(auth.refreshToken)) {
+    // accessToken 已是明文（旧格式/官方回写）而 refreshToken 仍是信封：单独解密，避免误报「无 refresh token」
+    try { out.refreshToken = decryptAuthJson({ refreshToken: auth.refreshToken }).refreshToken || out.refreshToken; } catch (_) {}
   }
   return out.accessToken ? out : null;
 }
 
 // 令牌过期时静默刷新（成功只更新内存缓存；文件保持原样——下次文件刷新由官方回写捕获）
 const memTokens = new Map(); // uid → {accessToken, refreshToken, expiresAt}
+const refreshThrottle = new Map(); // uid → {at, authFailed}：按需刷新失败节流，杜绝无退避重试风暴
+const ON_DEMAND_RETRY_MS = 60 * 1000;        // 普通失败 60s 后可重试
+const ON_DEMAND_AUTHFAILED_MS = 5 * 60 * 1000; // 判定失效（401/吊销）5 分钟内不重复提交
 async function validTokenForUid(uid) {
   let cached = memTokens.get(uid);
   if (!cached) {
@@ -137,13 +143,26 @@ async function validTokenForUid(uid) {
   }
   if (cached.expiresAt && cached.expiresAt - Date.now() > 60_000) return cached.accessToken;
   if (!cached.refreshToken) return cached.accessToken; // 无 refresh 只能硬用
+  const th = refreshThrottle.get(uid);
+  if (th && Date.now() - th.at < (th.authFailed ? ON_DEMAND_AUTHFAILED_MS : ON_DEMAND_RETRY_MS)) return cached.accessToken;
   const r = await refreshUid(uid, { reason: 'on-demand' });
+  refreshThrottle.set(uid, { at: Date.now(), authFailed: r.authFailed === true });
   return r.ok ? r.accessToken : cached.accessToken;
 }
 
 // 主动刷新令牌（原版 token-refresh 主动保活；供 token-keepalive 与按需刷新共用）。
 // 成功后：内存缓存更新 + 原信封重加密落盘（persistTokens）。绝不降级明文。
-async function refreshUid(uid, { reason = 'manual' } = {}) {
+// 并发去重：同 uid 的并发刷新共享同一次请求（refresh token rotation 下重复提交会互相作废）
+const inflightRefresh = new Map();
+function refreshUid(uid, opts = {}) {
+  const key = String(uid);
+  if (inflightRefresh.has(key)) return inflightRefresh.get(key);
+  const p = refreshUidInner(key, opts).finally(() => inflightRefresh.delete(key));
+  inflightRefresh.set(key, p);
+  return p;
+}
+
+async function refreshUidInner(uid, { reason = 'manual' } = {}) {
   uid = String(uid);
   const expectSig = authFileSig(uid); // 刷新期间登录监听可能刚备份入池新令牌 → 落盘前比对
   let cached = memTokens.get(uid);
@@ -256,7 +275,12 @@ function persistTokens(uid, { accessToken, refreshToken, expiresIn, expectSig })
     json.auth.lastRefreshTime = String(now);
     json.auth.expiresAt = String(now + expiresInSec * 1000);
     json.auth.expiresIn = String(expiresInSec);
-    fs.writeFileSync(file, JSON.stringify(json, null, 2), { mode: 0o600 });
+    // 落盘前指纹复检（TOCTOU）+ 原子写：凭据备份是账号唯一凭据副本，截断写 = 账号变死
+    if (expectSig !== undefined && authFileSig(uid) !== expectSig) {
+      log('keyring', `备份已被更新（落盘前复检，放弃写入）uid=${String(uid).slice(0, 8)}…`);
+      return false;
+    }
+    atomicWrite(file, JSON.stringify(json, null, 2), 0o600);
     // 应用级副本（若存在则同步——信封模板用应用级文件自身的）
     const appFile = path.join(pool.APPAUTH_DIR, `${uid}.info`);
     if (fs.existsSync(appFile)) {
@@ -269,7 +293,7 @@ function persistTokens(uid, { accessToken, refreshToken, expiresIn, expectSig })
           }, key);
           appJson.auth.lastRefreshTime = String(now);
           appJson.auth.expiresAt = String(now + expiresInSec * 1000);
-          fs.writeFileSync(appFile, JSON.stringify(appJson, null, 2), { mode: 0o600 });
+          atomicWrite(appFile, JSON.stringify(appJson, null, 2), 0o600);
         } catch (_) { /* 应用级同步失败不影响扩展层落盘 */ }
       }
     }

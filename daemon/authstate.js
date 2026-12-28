@@ -10,10 +10,10 @@ const path = require('node:path');
 const { APP_AUTH_DIR } = require('./pool.js');
 const { sleep } = require('./core.js');
 
-// 读当前活跃身份 uid（取 mtime 最新的 observation；active=True 优先）
+// 读当前活跃身份 uid（active=True 无条件优先，其次才取 mtime 最新的 observation）
 function readActiveUid() {
-  let best = null;
-  let bestM = -1;
+  let bestActive = null, bestActiveM = -1;
+  let bestAny = null, bestAnyM = -1;
   let files = [];
   try { files = fs.readdirSync(APP_AUTH_DIR).filter((f) => f.endsWith('.observation.json')); } catch (_) { return null; }
   for (const f of files) {
@@ -24,11 +24,13 @@ function readActiveUid() {
       if (!uid) continue;
       const m = fs.statSync(full).mtimeMs;
       const active = d.active === 'True' || d.active === true;
-      if (active && m > bestM) { best = uid; bestM = m; }
-      else if (!best && m > bestM) { best = uid; bestM = m; }
+      // active 与否分开记录：切号后旧账号 observation 被改写（active:false + 新 mtime），
+      // 若与 inactive 混在一条判定里，旧 uid 可能压过 active 的目标 uid
+      if (active && m > bestActiveM) { bestActive = uid; bestActiveM = m; }
+      if (m > bestAnyM) { bestAny = uid; bestAnyM = m; }
     } catch (_) {}
   }
-  return best;
+  return bestActive || bestAny;
 }
 
 // 等待活跃身份变为期望 uid（切换后 observation 更新有延迟）

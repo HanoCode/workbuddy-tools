@@ -54,12 +54,13 @@ function record(inp) {
   return { ok: true, record: r, deduped: !!dup };
 }
 
-// 同模型同 resetAt 是否已在别的账号出现（模型全局限流判定）
-function hasElsewhere({ uid, modelId, resetAt, reasonCode }) {
+// 同模型同 resetAt 是否已在别的账号出现（模型全局限流判定）；records 可传入复用，避免逐条重读文件
+function hasElsewhereIn(records, { uid, modelId, resetAt, reasonCode }) {
   if (!modelId || resetAt === null || resetAt === undefined) return false;
   const now = Date.now();
-  return read().records.some((x) => x.uid !== uid && x.modelId === modelId && x.resetAt === Number(resetAt) && (x.resetAt || 0) > now && (!reasonCode || x.reasonCode === Number(reasonCode)));
+  return records.some((x) => x.uid !== uid && x.modelId === modelId && x.resetAt === Number(resetAt) && (x.resetAt || 0) > now && (!reasonCode || x.reasonCode === Number(reasonCode)));
 }
+function hasElsewhere(opts) { return hasElsewhereIn(read().records, opts); }
 
 function list({ uid, activeOnly = true } = {}) {
   const now = Date.now();
@@ -67,7 +68,7 @@ function list({ uid, activeOnly = true } = {}) {
   const items = s.records
     .filter((r) => (!uid || r.uid === uid))
     .filter((r) => !activeOnly || r.resetAt === null || r.resetAt > now)
-    .map((r) => ({ ...r, active: r.resetAt === null || r.resetAt > now, global: hasElsewhere({ uid: r.uid, modelId: r.modelId, resetAt: r.resetAt, reasonCode: r.reasonCode }), remainingMin: r.resetAt ? Math.max(0, Math.round((r.resetAt - now) / 60000)) : null }))
+    .map((r) => ({ ...r, active: r.resetAt === null || r.resetAt > now, global: hasElsewhereIn(s.records, { uid: r.uid, modelId: r.modelId, resetAt: r.resetAt, reasonCode: r.reasonCode }), remainingMin: r.resetAt ? Math.max(0, Math.round((r.resetAt - now) / 60000)) : null }))
     .sort((a, b) => (a.resetAt || Infinity) - (b.resetAt || Infinity));
   const byUid = {};
   for (const r of items) { if (!r.uid) continue; (byUid[r.uid] = byUid[r.uid] || []).push({ modelId: r.modelId, modelName: r.modelName, resetAt: r.resetAt, reasonCode: r.reasonCode, global: r.global }); }

@@ -140,14 +140,13 @@ function forkSessionInner(sessionId, until) {
     if (!row) return { ok: false, error: '官方库中找不到该会话（可能已删除）' };
     const columns = db.prepare('PRAGMA table_info(sessions)').all().map((c) => c.name);
     const newTitle = forkedTitle(row.title);
-    // 1) 新 jsonl：保留原始行，只重绑顶层 sessionId（及首行标题记录若有）
+    // 1) 新 jsonl：保留原始行，只重绑顶层 sessionId
     const lines = plan.kept.map((entry) => {
       const v = entry.value;
       if (typeof v.sessionId === 'string') v.sessionId = newId;
-      if (v.type === 'session_meta' || v.type === 'session') { /* 保留元信息 */ }
       return JSON.stringify(v);
     });
-    atomicWrite(newJsonl, lines.join('\n') + '\n', 0o644);
+    atomicWrite(newJsonl, lines.join('\n') + '\n', 0o600);
     // 2) 附件目录
     try { if (fs.existsSync(srcDir)) fs.cpSync(srcDir, newDir, { recursive: true, errorOnExist: false, force: false }); } catch (_) {}
     // 3) DB 插入
@@ -166,6 +165,8 @@ function forkSessionInner(sessionId, until) {
       db.prepare(`INSERT INTO sessions (${columns.join(',')}) VALUES (${columns.map(() => '?').join(',')})`).run(...vals);
       db.exec('COMMIT');
     } catch (e) { try { db.exec('ROLLBACK'); } catch (_) {} throw e; }
+    // 脏索引登记：新分支标记为待校验
+    try { require('./session-maint.js').dirtyMarkBatch(String(row.user_id || ''), [newId], 'copyForked'); } catch (_) {}
     log('fork', `会话分支 ${sessionId.slice(0, 8)}… → ${newId.slice(0, 8)}…（保留 ${plan.keep} 条消息，丢弃 ${plan.drop} 条）`);
     return { ok: true, sourceId: sessionId, newId, title: newTitle, keep: plan.keep, drop: plan.drop, keptRecords: plan.keptRecords, droppedRecords: plan.droppedRecords };
   } catch (e) {

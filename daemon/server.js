@@ -6,11 +6,15 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { DATA_DIR, log, nowStr } = require('./core.js');
+const license = require('./license.js');
 
 // 扩展路由表：[方法, 路径, handler 名, 可选参数提取键]
 const EXT_ROUTES = [
   ['POST', '/api/switch/poll', 'switchPoll'],
   ['GET', '/api/capabilities', 'capabilities'],
+  ['GET', '/api/license/status', 'licenseStatus'],
+  ['POST', '/api/license/activate', 'licenseActivate'],
+  ['POST', '/api/license/clear', 'licenseClear'],
   ['GET', '/api/token/keepalive', 'tokenKeepaliveStatus'],
   ['POST', '/api/token/keepalive/run', 'tokenKeepaliveRun'],
   ['POST', '/api/growth/keepalive', 'growthKeepalive'],
@@ -103,7 +107,16 @@ function createServer({ port, token, handlers }) {
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
       res.end(body);
     };
-    const needToken = !(p === '/api/status' || p === '/api/ping' || p === '/console' || p === '/api/summary');
+    // 模型网关透传（公开路径，无 X-WorkDaddy-Token——调用方是 WorkBuddy 客户端自己）：
+    // /wdgw/<pid>/v1/chat/completions；鉴权在 gateway.js 内做（Bearer = 该 provider 台账网关 key）
+    if (p.startsWith('/wdgw/')) {
+      try { await handlers.gatewayProxy(req, res, url); }
+      catch (e) {
+        if (!res.headersSent) { res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8' }); res.end(JSON.stringify({ error: 'gateway_error' })); }
+      }
+      return;
+    }
+    const needToken = !(p === '/api/status' || p === '/api/ping' || p === '/console' || p === '/api/summary' || p.startsWith('/wdgw/'));
     if (needToken) {
       const sup = Buffer.from(String(req.headers['x-workdaddy-token'] || ''));
       const exp = Buffer.from(String(token));
@@ -111,6 +124,11 @@ function createServer({ port, token, handlers }) {
     }
 
     try {
+      // ---- 授权门（分发器单点）：未激活时拦截 Pro 路径与实例代理（清单见 license.js PRO_PATHS） ----
+      // 明确的结构化错误码供面板/CLI 识别；文案给出获取路径，不做任何恐吓式提示
+      if (license.isProPath(req.method, p)) {
+        return json(403, { ok: false, code: 'LICENSE_REQUIRED', feature: p, error: '此能力需激活后使用：关注公众号「科技毒瘤君」回复关键词获取验证码（面板账号页可激活）' });
+      }
       if (req.method === 'GET' && p === '/api/status') return json(200, await handlers.status());
       // 轻量存活探针（watchdog 使用；无敏感信息）；与业务接口 /api/health?id= 区分
       // switchRunning：切换事务进行中（watchdog 见此标记则放宽强杀阈值，避免误杀切换中的 daemon）
@@ -118,7 +136,7 @@ function createServer({ port, token, handlers }) {
       // 控制台只读汇总（公开、不含任何凭据；操作类端点仍需 token）
       if (req.method === 'GET' && p === '/api/summary') return json(200, await handlers.summary());
       if (req.method === 'GET' && p === '/api/accounts') return json(200, { ok: true, ...(await handlers.accounts()) });
-      if (req.method === 'POST' && p === '/api/backup') { const r = await handlers.backup(); return json(r ? 200 : 500, { ok: !!r, ...(r || {}) }); }
+      if (req.method === 'POST' && p === '/api/backup') { const r = await handlers.backup(); return json(r ? 200 : 500, { ok: !!r, ...(r || { ok: false, error: '无可备份的登录文件（客户端尚未登录或文件不可读）' }) }); }
       if (req.method === 'POST' && p === '/api/switch') {
         const body = await readBody(req, 64 * 1024);
         let id = ''; try { id = String(JSON.parse(body).id || ''); } catch (_) {}
@@ -210,8 +228,9 @@ function createServer({ port, token, handlers }) {
       }
       if (req.method === 'POST' && p === '/api/keep/cleanup') {
         const body = await readBody(req, 4096);
-        let targetUid = null; try { targetUid = JSON.parse(body || '{}').targetUid || null; } catch (_) {}
-        return json(200, handlers.keepCleanup({ targetUid, dryRun: false }));
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        // confirm 门槛在 handler 内统一执行（缺省预览）
+        return json(200, await handlers.keepCleanup({ targetUid: j.targetUid || null, dryRun: j.dryRun === true, confirm: j.confirm === true }));
       }
       if (req.method === 'POST' && p === '/api/keep/run') {
         const body = await readBody(req, 4096);
@@ -225,21 +244,7 @@ function createServer({ port, token, handlers }) {
       if (req.method === 'POST' && p === '/api/models/add') {
         const body = await readBody(req, 64 * 1024);
         let patch = {}; try { patch = JSON.parse(body || '{}'); } catch (_) {}
-        const r = handlers.modelsAdd(patch);
-        return json(r.ok ? 200 : 400, r);
-      }
-      if (req.method === 'GET' && p === '/api/models/ccswitch') return json(200, handlers.modelsCcSwitchScan());
-      if (req.method === 'POST' && p === '/api/models/ccswitch/import') {
-        const body = await readBody(req, 256 * 1024);
-        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
-        const r = handlers.modelsCcSwitchImport(j);
-        return json(r.ok ? 200 : 400, r);
-      }
-      if (req.method === 'GET' && p === '/api/models/magpie') return json(200, handlers.modelsMagpieScan());
-      if (req.method === 'POST' && p === '/api/models/magpie/import') {
-        const body = await readBody(req, 256 * 1024);
-        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
-        const r = handlers.modelsMagpieImport(j);
+        const r = await handlers.modelsAdd(patch);
         return json(r.ok ? 200 : 400, r);
       }
       if (req.method === 'POST' && p === '/api/models/fetch') {
@@ -255,7 +260,40 @@ function createServer({ port, token, handlers }) {
       if (req.method === 'POST' && p === '/api/models/delete') {
         const body = await readBody(req, 4096);
         let pid = ''; try { pid = String(JSON.parse(body || '{}').pid || ''); } catch (_) {}
-        const r = handlers.modelsRemove(pid);
+        const r = await handlers.modelsRemove(pid);
+        return json(r.ok ? 200 : 400, r);
+      }
+      // 注入开关 / 启动校验恢复 / 厂商登录（详见 models.js、oauth-vendor.js）
+      if (req.method === 'POST' && p === '/api/models/inject') {
+        const body = await readBody(req, 4096);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        const r = await handlers.modelsInject(j);
+        return json(r.ok ? 200 : 400, r);
+      }
+      if (req.method === 'POST' && p === '/api/models/reconcile') return json(200, await handlers.modelsReconcile());
+      if (req.method === 'GET' && p === '/api/models/oauth/status') return json(200, handlers.modelsOauthStatus());
+      if (req.method === 'POST' && p === '/api/models/oauth/start') {
+        const body = await readBody(req, 4096);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        const r = await handlers.modelsOauthStart(j);
+        return json(r.ok ? 200 : 400, r);
+      }
+      if (req.method === 'GET' && p === '/api/models/oauth/poll') return json(200, await handlers.modelsOauthPoll(url.searchParams.get('loginId') || ''));
+      if (req.method === 'POST' && p === '/api/models/oauth/exchange') {
+        const body = await readBody(req, 16 * 1024);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        const r = await handlers.modelsOauthExchange(j);
+        return json(r.ok === false ? 400 : 200, r);
+      }
+      if (req.method === 'POST' && p === '/api/models/oauth/cancel') {
+        const body = await readBody(req, 4096);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        return json(200, handlers.modelsOauthCancel(j));
+      }
+      if (req.method === 'POST' && p === '/api/models/oauth/paste') {
+        const body = await readBody(req, 4096);
+        let j = {}; try { j = JSON.parse(body || '{}'); } catch (_) {}
+        const r = await handlers.modelsOauthPaste(j);
         return json(r.ok ? 200 : 400, r);
       }
       if (req.method === 'POST' && p === '/api/client/restart') {
@@ -362,7 +400,8 @@ function serveConsole(res) {
     'Referrer-Policy': 'no-referrer',
   });
   res.end(`<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>WorkBuddy Tools · 控制台</title><style>
+<title>WorkBuddy Tools · 控制台</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Crect width='48' height='48' rx='12' fill='%23111'/%3E%3Crect x='23' y='9' width='20' height='14' rx='5' fill='%23fff' opacity='.38'/%3E%3Crect x='8' y='17' width='22' height='19' rx='6' fill='%23fff'/%3E%3Crect x='14.5' y='24' width='4.4' height='7' rx='2.2' fill='%23111'/%3E%3Crect x='22' y='24' width='4.4' height='7' rx='2.2' fill='%23111'/%3E%3C/svg%3E"><style>
 :root{--bg:#f5f5f7;--card:#fff;--tx:#1d1d1f;--t2:#6e6e73;--t3:#a1a1a6;--ln:rgba(0,0,0,.08);--ac:#0066cc;--ok:#248a3d;--okbg:rgba(52,199,89,.14);--er:#d70015;--erbg:rgba(255,59,48,.10);--coin:#d19a00}
 @media (prefers-color-scheme: dark){:root{--bg:#161617;--card:#232325;--tx:#f2f2f7;--t2:#a1a1a6;--t3:#78787c;--ln:rgba(255,255,255,.1);--ac:#3f9eff;--ok:#30d158;--okbg:rgba(48,209,88,.16);--er:#ff6961;--erbg:rgba(255,69,58,.14)}.coin{color:#ffd60a}}
 *{box-sizing:border-box}body{font:14px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--tx);margin:0;padding:32px 20px 60px}
@@ -393,7 +432,7 @@ input{width:280px}
 .hint{color:var(--t3);font-size:12px;margin-top:14px}.hist{color:var(--t2);font-size:12.5px;padding:3px 0}
 .err{color:var(--er)}.lock{background:var(--card);border:1px dashed var(--ln);border-radius:14px;padding:18px}
 </style></head><body><div class="wrap">
-<h1>WorkBuddy <span>Tools</span> 控制台</h1>
+<h1 style="display:flex;align-items:center;gap:10px"><svg width="30" height="24" viewBox="0 0 48 36" fill="none" aria-hidden="true" style="flex:none;background:#111;border-radius:8px;padding:3px 4px;box-shadow:inset 0 1.5px 0 rgba(255,255,255,.4)"><rect x="21" y="4" width="21" height="15" rx="5" fill="#fff" opacity=".38"/><rect x="6" y="12" width="23" height="19" rx="6" fill="#fff"/><rect x="12.5" y="19" width="4.4" height="7" rx="2.2" fill="#111"/><rect x="20" y="19" width="4.4" height="7" rx="2.2" fill="#111"/></svg>WorkBuddy <span>Tools</span> 控制台</h1>
 <div class="sub" id="sub">加载中…</div>
 <div class="tabs" id="tabs"></div>
 <div id="page"></div>
@@ -417,7 +456,9 @@ function setSub(t){$('sub').textContent=t;}
 // ---- 总览 ----
 async function showSummary(){
   const s=await j('/api/summary');setSub('daemon v'+s.version+' · 当前账号 '+(s.current||'未知'));
-  $('page').innerHTML='<div class="grid">'+
+  // 未激活：一条静态提示（不打断本页数据查看），引导到客户端面板激活
+  const licBanner=(s.license&&s.license.configured&&!s.license.pro)?'<div class="lock" style="margin-bottom:14px">自动化能力未激活（自动签到/巡收/跨机迁移受限，手动操作与数据查看不受影响）。关注公众号 <b>科技毒瘤君</b> 回复关键词获取验证码，在客户端面板「账号」页粘贴激活即可。</div>':'';
+  $('page').innerHTML=licBanner+'<div class="grid">'+
     '<div class="card"><div class="k">账号池</div><div class="v">'+s.accounts.length+' <small>个</small></div></div>'+
     '<div class="card"><div class="k">池内积分</div><div class="v">'+fmtC(s.totalCredits)+'</div></div>'+
     '<div class="card"><div class="k">今日签到</div><div class="v">'+s.scheduler.todayOk+' <small>/ '+s.scheduler.todayTotal+'</small></div></div>'+

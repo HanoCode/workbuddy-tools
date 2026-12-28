@@ -11,11 +11,11 @@ if not defined NODE set "NODE=node"
 "%NODE%" -v >nul 2>&1
 if errorlevel 1 (
   echo ERROR: Node.js ^>= 22 not found.
-  pause
+  if /i not "%WBSWITCH_NO_PAUSE%"=="1" pause
   exit /b 1
 )
 "%NODE%" "bin\wdctl.js" stop %*
 set "EXIT_CODE=%ERRORLEVEL%"
-echo WorkBuddy Tools stopped. Account data was not deleted.
-pause
+if "%EXIT_CODE%"=="0" echo WorkBuddy Tools stopped. Account data was not deleted.
+if /i not "%WBSWITCH_NO_PAUSE%"=="1" pause
 exit /b %EXIT_CODE%

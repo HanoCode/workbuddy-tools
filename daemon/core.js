@@ -40,12 +40,15 @@ function log(tag, msg) {
   if (process.stderr.isTTY || process.stdout.isTTY) console.log(line);
   try {
     if (!logFile) logFile = path.join(DATA_DIR, 'daemon-lite.log');
-    let content = '';
+    // 追加写代替整文件读-改-写（watchdog.wlog 并发写同一文件，RMW 会互相吞行）；超 1MB 截断保留后半
     try {
-      content = fs.readFileSync(logFile, 'utf8');
-      if (content.length > 1024 * 1024) content = content.slice(-512 * 1024);
+      const st = fs.statSync(logFile);
+      if (st.size > 1024 * 1024) {
+        const tail = fs.readFileSync(logFile, 'utf8').slice(-512 * 1024);
+        atomicWrite(logFile, tail);
+      }
     } catch (_) {}
-    fs.writeFileSync(logFile, content + line + '\n');
+    fs.appendFileSync(logFile, line + '\n');
   } catch (_) {}
 }
 

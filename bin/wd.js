@@ -33,12 +33,13 @@ const asJson = args.includes('--json');
 const cmd = args.find((a) => !a.startsWith('-')) || 'help';
 const rest = args.filter((a) => a !== cmd && !a.startsWith('--'));
 const hasFlag = (f) => args.includes('--' + f);
-const flagVal = (f) => { const i = args.indexOf('--' + f); return i >= 0 ? args[i + 1] : null; };
 
+// ok:false 的 API 结果打印 ✗ 并让进程退出码为 1（此前恒 0，脚本无法感知失败）
 function out(j) {
-  if (asJson) { console.log(JSON.stringify(j, null, 2)); return; }
-  if (j && typeof j === 'object' && typeof j.ok === 'boolean' && !j.ok) { console.error('✗ ' + (j.error || '操作失败')); return; }
+  if (asJson) { console.log(JSON.stringify(j, null, 2)); return j && typeof j === 'object' && j.ok === false ? 1 : 0; }
+  if (j && typeof j === 'object' && typeof j.ok === 'boolean' && !j.ok) { console.error('✗ ' + (j.error || '操作失败')); return 1; }
   console.log(JSON.stringify(j, null, 2));
+  return 0;
 }
 function table(rows, cols) {
   if (!rows.length) { console.log('（空）'); return; }
@@ -72,6 +73,17 @@ async function main() {
       return out(await api('GET', '/api/ratelimit'));
     case 'checkin':
       return out(await api('POST', '/api/checkin', rest[0] ? { id: rest[0] } : {}));
+    case 'activate': {
+      // 用法: wd activate <激活码>；支持 --stdin 从管道读（激活码较长，适合粘贴）
+      let code = rest.join(' ').trim();
+      if (hasFlag('stdin')) code += fs.readFileSync(0, 'utf8');
+      if (!code.trim()) throw new Error('用法: wd activate <激活码>（关注公众号「科技毒瘤君」，回复关键词获取验证码后整段粘贴）');
+      const r = await api('POST', '/api/license/activate', { code: code.trim() });
+      if (!asJson && r.ok) { console.log('✓ ' + (r.note || '激活成功')); return 0; }
+      return out(r);
+    }
+    case 'license':
+      return out(await api('GET', '/api/license/status'));
     case 'sweep':
       if (!rest[0]) throw new Error('用法: wd sweep <uid>');
       return out(await api('POST', '/api/growth/sweep', { id: rest[0] }));
@@ -108,8 +120,12 @@ async function main() {
       const sub = rest[0] || 'list';
       if (sub === 'list') return out(await api('GET', '/api/trash'));
       if (sub === 'restore') return out(await api('POST', '/api/trash/restore', { id: rest[1] }));
-      if (sub === 'purge') return out(await api('POST', '/api/trash/purge', { id: rest[1] }));
-      if (sub === 'empty') return out(await api('POST', '/api/trash/empty', { olderThanDays: Number(rest[1]) || 30 }));
+      if (sub === 'purge') return out(await api('POST', '/api/trash/purge', { id: rest[1], confirm: true })); // CLI 显式命令即确认
+      if (sub === 'empty') {
+        // 显式传 0/负数按 0 天处理（清理全部），而不是被 || 30 静默吞掉
+        const d = rest[1] !== undefined && Number.isFinite(Number(rest[1])) ? Math.max(0, Number(rest[1])) : 30;
+        return out(await api('POST', '/api/trash/empty', { olderThanDays: d, confirm: true }));
+      }
       throw new Error('用法: wd trash [list|restore <id>|purge <id>|empty [天]]');
     }
     case 'config': {
@@ -141,10 +157,12 @@ async function main() {
 用法: node bin/wd.js <命令> [参数] [--json]
 
   status                   daemon 状态
+  license                  激活状态（批次/设备码/是否全功能）
+  activate <code>          激活（公众号「科技毒瘤君」回复关键词获取验证码；--stdin 管道读入）
   accounts                 账号池总览（分组/健康/积分/签到）
   credits [uid]            积分与健康巡检
   limits                   限流台账
-  checkin [uid]            签到（默认全部）
+  checkin [uid]            签到（单账号免费；默认全部需激活）
   sweep <uid>              成长奖励巡收
   switch <uid>             切换账号（后台轮询进度）
   doctor [--network]       自检（--network 加令牌/积分连通性）
@@ -158,4 +176,4 @@ async function main() {
   }
 }
 
-main().catch((e) => { console.error('✗ ' + e.message); process.exit(1); });
+main().then((c) => { if (c) process.exitCode = c; }, (e) => { console.error('✗ ' + e.message); process.exitCode = 1; });

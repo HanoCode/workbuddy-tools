@@ -139,7 +139,9 @@ function readTargets() {
 
 // 解析某 profile 的客户端可执行文件。返回绝对路径或 null。
 function resolveAppBin({ profile = 'workbuddy-cn', env = process.env } = {}) {
-  if (env.WD_APP_BIN && fs.existsSync(env.WD_APP_BIN) && (profile === 'workbuddy-cn' || env.WD_APP_BIN_PROFILE === profile)) return env.WD_APP_BIN;
+  // 环境指定对全部 profile 生效（family.startInstance 会给每个实例传其专属 WD_APP_BIN；
+  // 原写法只对 CN/显式 WD_APP_BIN_PROFILE 生效，AI 等实例明明有专属 bin 却可能被同名扫描结果覆盖）
+  if (env.WD_APP_BIN && fs.existsSync(env.WD_APP_BIN)) return env.WD_APP_BIN;
   const targets = readTargets();
   if (targets[profile]) return targets[profile];
   const apps = discoverApps();
@@ -150,7 +152,7 @@ function resolveAppBin({ profile = 'workbuddy-cn', env = process.env } = {}) {
     const any = apps.find((a) => /^workbuddy/.test(a.profile || ''));
     if (any) return any.bin;
   }
-  return env.WD_APP_BIN || null;
+  return null;
 }
 
 // 供 keyring 取钥遍历：所有候选可执行文件

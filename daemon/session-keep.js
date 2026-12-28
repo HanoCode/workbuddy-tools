@@ -20,16 +20,6 @@ const HISTORY_FILE = path.join(DATA_DIR, 'keep-history.json');
 const DEFAULT_LIMIT = 50;
 
 function lineageRead() { return readJson(KEEP_FILE, {}) || {}; }
-function lineageMark(sourceId, targetUid, newId, rootSourceId) {
-  const m = lineageRead();
-  m[sourceId] = m[sourceId] || {};
-  const prev = m[sourceId][targetUid];
-  m[sourceId][targetUid] = newId;
-  // 副本登记：副本本身不可再被复制（防止 A→B→A 来回切换时副本翻倍）
-  if (rootSourceId) m[newId] = { __copyOf: rootSourceId };
-  if (!prev || rootSourceId) atomicWrite(KEEP_FILE, JSON.stringify(m), 0o600);
-  return !prev; // true = 首次复制
-}
 
 // projects 全量索引：sessionId → {jsonl 路径, slug}（异步分片，避免阻塞事件循环）
 async function buildJsonlIndex() {
@@ -74,8 +64,8 @@ async function preserveSessions(sourceUid, targetUid, limit = DEFAULT_LIMIT, onP
     const index = await buildJsonlIndex();
 
     let copied = 0, skipped = 0, failed = 0;
-    let sinceFlush = 0;
     const details = [];
+    const copiedIds = [];
     const flushLineage = () => atomicWrite(KEEP_FILE, JSON.stringify(lineage), 0o600);
     const total = rows.length;
     const tick = () => { if (onProgress) { try { onProgress({ copied, skipped, failed, total }); } catch (_) {} } };
@@ -107,14 +97,22 @@ async function preserveSessions(sourceUid, targetUid, limit = DEFAULT_LIMIT, onP
           } catch (_) { return l; }
         });
         if (!hasMessage) { skipped++; details.push({ id: row.id.slice(0, 8), reason: 'no-message' }); tick(); continue; }
-        atomicWrite(newJsonl, lines.join('\n') + '\n', 0o644);
+        atomicWrite(newJsonl, lines.join('\n') + '\n', 0o600);
 
         // 2) 附件目录
         try {
           if (fs.existsSync(srcDir)) await fsp.cp(srcDir, newDir, { recursive: true, force: false });
         } catch (_) { /* 附件缺失不阻断 */ }
 
-        // 3) DB 插入（单会话事务；失败回滚 DB 并清理已复制文件）
+        // 3) 血缘 pending 预登记并落盘（file→DB 崩溃窗口的 journal：
+        //    pending + 无 DB 行 = 可清理孤儿；DB 行已在 = 补一次确认落盘即可）
+        lineage[row.id] = lineage[row.id] || {};
+        lineage[row.id][targetUid] = newId;
+        lineage[newId] = { __copyOf: row.id, pending: true }; // 副本不可再被复制，防 A→B→A 翻倍
+        flushLineage();
+
+        // 4) DB 插入（单会话事务；失败回滚 DB 并清理已复制文件）
+        let dbInserted = false;
         const now = Date.now();
         const vals = columns.map((c) => {
           if (c === 'id') return newId;
@@ -129,16 +127,17 @@ async function preserveSessions(sourceUid, targetUid, limit = DEFAULT_LIMIT, onP
         try {
           db.prepare(`INSERT INTO sessions (${columns.join(',')}) VALUES (${placeholders})`).run(...vals);
           db.exec('COMMIT');
+          dbInserted = true;
         } catch (e) {
           try { db.exec('ROLLBACK'); } catch (_) {}
           throw e;
         }
 
-        lineage[row.id] = lineage[row.id] || {};
-        lineage[row.id][targetUid] = newId;
-        lineage[newId] = { __copyOf: row.id }; // 副本不可再被复制，防 A→B→A 翻倍
-        if (++sinceFlush >= 25) { flushLineage(); sinceFlush = 0; }
+        // 5) 确认落盘（清 pending 标记）——每条都落盘，进程被杀时血缘与 DB 至多差一条
+        delete lineage[newId].pending;
+        flushLineage();
         copied++;
+        copiedIds.push(newId);
         details.push({ id: row.id.slice(0, 8), newId: newId.slice(0, 8), title: String(row.title || '').slice(0, 30) });
         tick();
         await sleep(0); // 每条让出事件循环，保证 /api/ping 探活不被阻塞
@@ -146,13 +145,22 @@ async function preserveSessions(sourceUid, targetUid, limit = DEFAULT_LIMIT, onP
         failed++;
         details.push({ id: row.id.slice(0, 8), reason: e.message.slice(0, 60) });
         tick();
-        // 清理半成品
-        try { fs.existsSync(newJsonl) && fs.unlinkSync(newJsonl); } catch (_) {}
-        try { fs.existsSync(newDir) && fs.rmSync(newDir, { recursive: true, force: true }); } catch (_) {}
+        // 清理半成品（仅在 DB 未插入成功时；已插入的行不能删文件）
+        if (!dbInserted) {
+          try { fs.existsSync(newJsonl) && fs.unlinkSync(newJsonl); } catch (_) {}
+          try { fs.existsSync(newDir) && fs.rmSync(newDir, { recursive: true, force: true }); } catch (_) {}
+          if (lineage[newId]) delete lineage[newId];
+          if (lineage[row.id]) {
+            if (lineage[row.id][targetUid] === newId) delete lineage[row.id][targetUid];
+            if (!Object.keys(lineage[row.id]).length) delete lineage[row.id];
+          }
+          flushLineage();
+        }
       }
     }
-    if (sinceFlush) flushLineage();
     log('keep', `会话保留 ${sourceUid.slice(0, 8)}…→${targetUid.slice(0, 8)}…：复制 ${copied} · 跳过 ${skipped} · 失败 ${failed}${all ? '（全量）' : ''}`);
+    // 脏索引登记：本轮复制出的副本标记为待校验（一次落盘，不逐条写）
+    try { if (copiedIds.length) require('./session-maint.js').dirtyMarkBatch(targetUid, copiedIds, 'copyKept'); } catch (_) {}
     return { copied, skipped, failed, total: rows.length, details: details.slice(0, 20) };
   } finally {
     db.close();
@@ -184,4 +192,44 @@ function historyAppend(entry) {
   atomicWrite(HISTORY_FILE, JSON.stringify(list.slice(0, HISTORY_MAX), null, 2), 0o600);
 }
 
-module.exports = { preserveSessions, sessionCounts, historyAppend, historyRead, lineageCount };
+// 启动调和：处理崩溃遗留的 pending 血缘登记（DB 行已在 → 清标记；无 DB 行 → 清孤儿文件与登记）
+// 在 daemon 启动时调用（持 #store 锁），是「file→DB 崩溃窗口」的兜底回收
+function reconcilePendingLineage() {
+  const lineage = lineageRead();
+  const pendingIds = Object.entries(lineage).filter(([, v]) => v && typeof v === 'object' && v.__copyOf && v.pending).map(([id]) => id);
+  if (!pendingIds.length) return { checked: 0, fixed: 0 };
+  let db = null;
+  let fixed = 0;
+  try { db = new DatabaseSync(DB_FILE, { readOnly: true }); } catch (_) { return { checked: pendingIds.length, fixed: 0, reason: 'db-open 失败' }; }
+  try {
+    let slugs = [];
+    try { slugs = fs.readdirSync(PROJECTS_DIR, { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name); } catch (_) {}
+    for (const id of pendingIds) {
+      const src = lineage[id] && lineage[id].__copyOf;
+      const row = (() => { try { return db.prepare('SELECT id FROM sessions WHERE id = ?').get(id); } catch (_) { return null; } })();
+      if (row) {
+        delete lineage[id].pending; // DB 行已在：补确认
+        fixed++;
+        continue;
+      }
+      // 无 DB 行：jsonl/附件是孤儿 → 清理文件 + 移除血缘登记
+      for (const slug of slugs) {
+        const jl = path.join(PROJECTS_DIR, slug, `${id}.jsonl`);
+        try { if (fs.existsSync(jl)) fs.unlinkSync(jl); } catch (_) {}
+        const dir = path.join(PROJECTS_DIR, slug, id);
+        try { if (fs.existsSync(dir)) fs.rmSync(dir, { recursive: true, force: true }); } catch (_) {}
+      }
+      delete lineage[id];
+      if (src && lineage[src]) {
+        for (const uid of Object.keys(lineage[src])) if (lineage[src][uid] === id) delete lineage[src][uid];
+        if (!Object.keys(lineage[src]).length) delete lineage[src];
+      }
+      fixed++;
+    }
+  } finally { try { db.close(); } catch (_) {} }
+  atomicWrite(KEEP_FILE, JSON.stringify(lineage), 0o600);
+  if (fixed) log('keep', `血缘调和：${fixed}/${pendingIds.length} 条 pending 登记已处理`);
+  return { checked: pendingIds.length, fixed };
+}
+
+module.exports = { preserveSessions, sessionCounts, historyAppend, historyRead, lineageCount, reconcilePendingLineage };

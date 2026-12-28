@@ -515,3 +515,100 @@ test('wdctl: resolveConfig 的 profile / 端口 / 环境变量优先级', () => 
   assert.strictEqual(custom.lockFile, path.join(TMP, 'custom', 'daemon.lock'));
   assert.ok(Array.isArray(nodeFlags()));
 });
+
+// ---- 奖励巡收：官方英文业务性拒绝按跳过处理，不误报为错误（面板「巡收失败：HTTP 200」回归） ----
+test('sweepAccount: 英文业务性拒绝（travel/limit 类）计为 skipped，ok=true', async () => {
+  const growth = require('../daemon/growth.js');
+  const adapter = require('../daemon/adapter.js');
+  const keyring = require('../daemon/keyring.js');
+  const origOfficial = adapter.officialJson;
+  const origToken = keyring.validTokenForUid;
+  keyring.validTokenForUid = async () => 'tok';
+  adapter.officialJson = async ({ endpoint, method }) => {
+    if (method === 'GET') {
+      const data = {
+        tasks: { tasks: [] },
+        streak: {},
+        travelStatus: {},
+        travelConfig: { locations: [] },
+        lotterySummary: { chances: 0 },
+      }[endpoint];
+      return { ok: true, data: data ?? {} };
+    }
+    // POST：官方英文业务性拒绝（实机 scheduler-state.json 观测到的原文）+ 中文既有样例
+    const deny = {
+      travelClaim: 'not arrived yet',
+      travelDepart: 'daily limit reached',
+      taskAccept: '已领取',
+      buddyOpen: 'no unclaimed travel',
+    };
+    return { ok: false, error: deny[endpoint] || 'unexpected POST ' + endpoint };
+  };
+  try {
+    const r = await growth.sweepAccount('sweeptest-en');
+    assert.strictEqual(r.ok, true, 'errors=' + JSON.stringify(r.errors));
+    assert.deepStrictEqual(r.errors, []);
+    assert.ok((r.skipped || 0) >= 2, 'skipped=' + r.skipped);
+    assert.strictEqual(r.claimed + r.redeemed + r.accepted + r.travel + r.drawn, 0);
+  } finally {
+    adapter.officialJson = origOfficial;
+    keyring.validTokenForUid = origToken;
+  }
+});
+
+test('sweepAccount: 令牌失效等真实故障仍计错误，ok=false（带 errors 明细）', async () => {
+  const growth = require('../daemon/growth.js');
+  const adapter = require('../daemon/adapter.js');
+  const keyring = require('../daemon/keyring.js');
+  const origOfficial = adapter.officialJson;
+  const origToken = keyring.validTokenForUid;
+  keyring.validTokenForUid = async () => 'tok';
+  adapter.officialJson = async ({ endpoint, method }) => {
+    if (method === 'GET') return { ok: true, data: endpoint === 'tasks' ? { tasks: [] } : {} };
+    return { ok: false, error: '令牌失效' };
+  };
+  try {
+    const r = await growth.sweepAccount('sweeptest-bad');
+    assert.strictEqual(r.ok, false);
+    assert.ok(r.errors.some((m) => m.includes('令牌失效')), 'errors=' + JSON.stringify(r.errors));
+  } finally {
+    adapter.officialJson = origOfficial;
+    keyring.validTokenForUid = origToken;
+  }
+});
+
+test('积分口径拆分：体验版包不计入 clientCredits，segments 带 trial 标记；旧字段名兜底', () => {
+  const health = require('../daemon/health.js');
+  // 真实结构：裂变/补偿包（bonus）计入客户端余额；体验版包（sp_tcaca_codebuddy_ide）不计入
+  const r = health.parseCredits({ Response: { Data: { TotalCount: 3, TotalDosage: 872, Accounts: [
+    { CapacityUnit: 'credits', PackageName: 'Buddy AI个人国内运营裂变包', PackageCode: 'TCACA_code_007_x', SubProductCode: 'sp_tcaca_codebuddyide_bonus_pack', CapacityRemain: 72, CapacitySize: 100, CapacityUsed: 28, Status: 0, DeductionEndTime: 1799597461000 },
+    { CapacityUnit: 'credits', PackageName: 'Buddy AI个人运营补偿包', PackageCode: 'TCACA_code_007_y', SubProductCode: 'sp_tcaca_codebuddyide_bonus_pack', CapacityRemain: 300, CapacitySize: 500, CapacityUsed: 200, Status: 0, DeductionEndTime: 1798484707000 },
+    { CapacityUnit: 'credits', PackageName: 'Buddy AI个人体验版', PackageCode: 'TCACA_code_008_z', SubProductCode: 'sp_tcaca_codebuddy_ide', CapacityRemain: 500, CapacitySize: 500, CapacityUsed: 0, Status: 0, DeductionEndTime: 2077884661000 },
+  ] } } });
+  assert.ok(r);
+  assert.strictEqual(r.credits, 872);            // billing Σ 全口径（调度沿用）
+  assert.strictEqual(r.trialCredits, 500);       // 体验版单列
+  assert.strictEqual(r.clientCredits, 372);      // 客户端「积分余额」口径
+  assert.strictEqual(r.segments.length, 3);
+  assert.deepStrictEqual(r.segments.filter((s) => s.trial).map((s) => s.remaining), [500]);
+  //PackageName 兜底匹配（SubProductCode 缺失时）
+  const r2 = health.parseCredits({ Response: { Data: { Accounts: [
+    { CapacityUnit: 'credits', PackageName: 'xx个人体验版', CapacityRemain: 10, CapacitySize: 10, Status: 0 },
+    { CapacityUnit: 'credits', PackageName: '裂变包', CapacityRemain: 90, CapacitySize: 100, Status: 0 },
+  ] } } });
+  assert.strictEqual(r2.credits, 100);
+  assert.strictEqual(r2.trialCredits, 10);
+  assert.strictEqual(r2.clientCredits, 90);
+  // 旧字段名兜底路径：无体验版概念，clientCredits 与 credits 同口径
+  const legacy = health.parseCredits({ TotalCredits: 1234, creditSegments: [{ remaining: 234, total: 1000, expiresAt: 1799597461000, source: '包A' }] });
+  assert.strictEqual(legacy.credits, 1234);
+  assert.strictEqual(legacy.clientCredits, 1234);
+  assert.strictEqual(legacy.trialCredits, 0);
+  // 0 剩余的体验版包不影响口径
+  const zero = health.parseCredits({ Response: { Data: { Accounts: [
+    { CapacityUnit: 'credits', PackageName: '体验版', SubProductCode: 'sp_tcaca_codebuddy_ide', CapacityRemain: 0, CapacitySize: 500, Status: 3 },
+  ] } } });
+  assert.strictEqual(zero.credits, 0);
+  assert.strictEqual(zero.clientCredits, 0);
+  assert.strictEqual(zero.trialCredits, 0);
+});

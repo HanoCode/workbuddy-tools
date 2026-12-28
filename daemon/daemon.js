@@ -21,6 +21,8 @@ const growth = require('./growth.js');
 const scheduler = require('./scheduler.js');
 const family = require('./family.js');
 const models = require('./models.js');
+const oauthVendor = require('./oauth-vendor.js');
+const gateway = require('./gateway.js');
 const transfer = require('./transfer.js');
 const { createServer } = require('./server.js');
 const tokenKeepalive = require('./token-keepalive.js');
@@ -44,13 +46,14 @@ const sessionSync = require('./session-sync.js');
 const growthPlus = require('./growth-plus.js');
 const doctor = require('./doctor.js');
 const verify = require('./verify.js');
+const license = require('./license.js');
 
 // 切换互斥锁：防止并发 /api/switch 交叉写登录文件（原版 assertAccountSwitchIdle 语义）
 let switchInFlight = null;
-async function switchAccountFlow(id) {
+async function switchAccountFlow(id, taskId = null) {
   if (switchInFlight) return { ok: false, error: '切换进行中，请稍候', busy: true };
   switchInFlight = (async () => {
-    try { return await withUidLock('#store', () => switchImpl(id)); }
+    try { return await withUidLock('#store', () => switchImpl(id, taskId)); }
     finally { switchInFlight = null; }
   })();
   return switchInFlight;
@@ -73,13 +76,15 @@ function switchTaskProgress(p) {
   if (now - switchProgFlushAt > 2000) { switchProgFlushAt = now; switchTaskPersist(); }
 }
 function switchStart(id) {
-  if (switchTask && switchTask.status === 'running') return { ok: false, error: '切换进行中，请稍候', busy: true };
+  // 同时检查任务状态与互斥锁：自动切号进行中（无 switchTask）时面板切换直接 busy 拒绝，
+  // 不再创建一个注定失败的"已完成"任务
+  if ((switchTask && switchTask.status === 'running') || switchInFlight) return { ok: false, error: '切换进行中，请稍候', busy: true };
   const taskId = crypto.randomBytes(8).toString('hex');
   const src = pool.readCurrent();
   switchTask = { taskId, status: 'running', startedAt: Date.now(), phase: 'started',
     id: String(id), srcUid: src ? src.uid : null, dstUid: String(id), keep: null, mem: null, result: null, error: null };
   switchTaskPersist();
-  switchAccountFlow(id).then((result) => {
+  switchAccountFlow(id, taskId).then((result) => {
     if (switchTask && switchTask.taskId === taskId) {
       switchTask.status = 'done'; switchTask.result = result; switchTask.finishedAt = Date.now();
       switchTaskPersist();
@@ -105,22 +110,24 @@ function switchPoll(p) {
   return running;
 }
 
-async function switchImpl(id) {
+async function switchImpl(id, taskId = null) {
   const before = pool.readCurrent();
+  // 任务归属守卫：phase/进度只写入属于本流程的任务（防恢复任务与自动切号交叉覆写）
+  const taskMine = !!(taskId && switchTask && switchTask.taskId === taskId);
     // 账号个性化跟随切换（默认关）：离开账号快照 → 目标账号写回（旧布局才需要）
     let personaResult = null;
     try { personaResult = persona.onSwitch(before && before.uid, id); } catch (e) { log('persona', `切换钩子异常: ${e.message}`); }
 
     const r = pool.switchAccount(id);
     if (!r.ok) return r;
-    if (switchTask) { switchTask.dstUid = r.uid; switchTask.phase = 'written'; switchTaskPersist(); }
+    if (taskMine) { switchTask.dstUid = r.uid; switchTask.phase = 'written'; switchTaskPersist(); }
     if (!r.switched) return { ok: true, changed: false, reason: r.reason, uid: r.uid, nickname: (pool.readCurrent() || {}).nickname };
     // 会话保留：源账号 → 目标账号（失败不阻断切换）；结果落 keep-history.json 供面板/控制台
     let keep = null;
     if (before && before.uid) {
       try { keep = await sessionKeep.preserveSessions(before.uid, r.uid, 0, switchTaskProgress); } // 0 = 源账号全量；进度实时上报面板
       catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; log('switch', `会话保留异常: ${e.message}`); }
-      if (switchTask) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
+      if (taskMine) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
       try {
         sessionKeep.historyAppend({
           from: before.uid, fromNickname: before.nickname,
@@ -135,7 +142,7 @@ async function switchImpl(id) {
     if (before && before.uid) {
       try { mem = memoryKeep.migrateMemory(before.uid, r.uid); }
       catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
-      if (switchTask) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
+      if (taskMine) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
     }
     // 置顶同步：把源账号已置顶的会话映射为目标账号「副本」的置顶队列（目标生效后由页面 SDK 落地）
     try { if (before && before.uid && r.uid) sessionMaint.pinsEnqueueForSwitch(before.uid, r.uid); } catch (_) {}
@@ -199,6 +206,8 @@ process.on('exit', () => { try { releaseInstanceLock(); } catch (_) {} });
 adapter.setRateLimitSink((info) => { try { ratelimit.record(info); } catch (_) {} });
 log('boot', `WorkBuddy Tools v${VERSION} 启动 · data=${DATA_DIR}`);
 try { const fin = updater.finalizeOnBoot(); if (fin && fin.confirmed) log('boot', `更新已生效：v${fin.from} → v${fin.to}`); } catch (_) {}
+if (license.configured()) log('boot', license.isPro() ? '授权：已激活（全功能）' : '授权：未激活（自动化受限，面板账号页可激活）');
+else log('boot', '授权：未启用激活门（此构建全功能开放）');
 
 // ---- API Token（32 字节 hex，存 .api-token 0600；面板注入时下发） ----
 function loadToken() {
@@ -243,35 +252,66 @@ pool.startWatching(scheduleBackup);
   }
   log('switch', `检测到中断的切换任务 ${String(t.srcUid).slice(0, 8)}…→${String(t.dstUid).slice(0, 8)}…，后台补跑会话保留 + 记忆迁移`);
   (async () => {
-    let keep = t.keep || null;
-    if (t.phase !== 'keep-done' && t.phase !== 'mem-done') {
-      try { keep = await sessionKeep.preserveSessions(t.srcUid, t.dstUid, 0, switchTaskProgress); }
-      catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; }
-      if (switchTask) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
-    }
-    let mem = t.mem || null;
-    if (t.phase !== 'mem-done') {
-      try { mem = memoryKeep.migrateMemory(t.srcUid, t.dstUid); }
-      catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
-      if (switchTask) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
-    }
-    try { sessionKeep.historyAppend({ from: t.srcUid, fromNickname: nameOf(t.srcUid), to: t.dstUid, toNickname: nameOf(t.dstUid), copied: (keep && keep.copied) || 0, skipped: (keep && keep.skipped) || 0, failed: (keep && keep.failed) || 0, reason: (keep && keep.reason) || null, trigger: 'switch-recovered' }); } catch (_) {}
-    if (switchTask) {
-      switchTask.status = 'done';
-      switchTask.result = { ok: true, changed: true, uid: t.dstUid, nickname: nameOf(t.dstUid), keep: keep || t.keep || { copied: 0, skipped: 0, failed: 0 }, mem: mem || t.mem || undefined, effect: 'recovered', note: 'daemon 中途重启：会话与记忆已在后台自动补同步', previous: t.previous || null };
-      switchTaskPersist();
-    }
-    log('switch', '中断切换补同步完成');
+    // 恢复流程与真实切换共用互斥：持 switchInFlight + #store 锁，防止恢复期间调度器自动切号
+    // 并发运行、交叉覆写同一 switchTask（恢复期被覆盖成 done 会让后续中断无法再被恢复）
+    switchInFlight = (async () => {
+      try {
+        return await withUidLock('#store', async () => {
+          let keep = t.keep || null;
+          if (t.phase !== 'keep-done' && t.phase !== 'mem-done') {
+            try { keep = await sessionKeep.preserveSessions(t.srcUid, t.dstUid, 0, switchTaskProgress); }
+            catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; }
+            if (switchTask && switchTask.taskId === t.taskId) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
+          }
+          let mem = t.mem || null;
+          if (t.phase !== 'mem-done') {
+            try { mem = memoryKeep.migrateMemory(t.srcUid, t.dstUid); }
+            catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
+            if (switchTask && switchTask.taskId === t.taskId) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
+          }
+          try { sessionKeep.historyAppend({ from: t.srcUid, fromNickname: nameOf(t.srcUid), to: t.dstUid, toNickname: nameOf(t.dstUid), copied: (keep && keep.copied) || 0, skipped: (keep && keep.skipped) || 0, failed: (keep && keep.failed) || 0, reason: (keep && keep.reason) || null, trigger: 'switch-recovered' }); } catch (_) {}
+          if (switchTask && switchTask.taskId === t.taskId) {
+            switchTask.status = 'done';
+            switchTask.result = { ok: true, changed: true, uid: t.dstUid, nickname: nameOf(t.dstUid), keep: keep || t.keep || { copied: 0, skipped: 0, failed: 0 }, mem: mem || t.mem || undefined, effect: 'recovered', note: 'daemon 中途重启：会话与记忆已在后台自动补同步', previous: t.previous || null };
+            switchTaskPersist();
+          }
+          log('switch', '中断切换补同步完成');
+          return { ok: true };
+        });
+      } finally { switchInFlight = null; }
+    })();
   })();
 })();
 
+// ---- 启动调和：崩溃窗口兜底（血缘 pending 登记 / 回收站 pending 条目）----
+(async () => {
+  try {
+    const r = await withUidLock('#store', () => sessionKeep.reconcilePendingLineage());
+    if (r && r.checked) log('boot', `血缘调和：检查 ${r.checked} 条 pending，处理 ${r.fixed} 条`);
+  } catch (e) { log('boot', `血缘调和异常: ${e.message}`); }
+  try { if (trash.reconcilePendingTrash()) log('boot', '回收站 pending 条目已调和'); } catch (_) {}
+})();
+
 // ---- CDP 面板通道（必须在 HTTP API 监听就绪后启动，避免面板注入时 fetch 撞上未监听端口） ----
-const cdp = new CdpChannel({ port: CDP_PORT, onBackup: scheduleBackup });
+// 客户端（重）连上并注入成功后，延迟跑一次 models reconcile：客户端启动 ~6s 会整体重写
+// models.json（apiKey 封信封、条目保留）——万一外来注入条目被冲掉，按台账整体恢复
+// （reconcile 内建防误判：部分丢失=有意整理不回写，详见 models.js 注释）。延迟 25s 让官方重写先行。
+function scheduleReconcile() {
+  setTimeout(() => {
+    models.reconcile().then((r) => {
+      if (r && r.restoredCount) log('boot', `models reconcile：已恢复 ${r.restoredCount} 个供应商的注入条目`);
+    }).catch((e) => log('models', `reconcile 异常: ${e.message}`));
+  }, 25000).unref?.();
+}
+const cdp = new CdpChannel({ port: CDP_PORT, onBackup: scheduleBackup, onConnected: scheduleReconcile });
 
 // ---- 启动引导（boot-client.js，原版 launcher 冷启动语义）----
 // daemon 就绪时客户端可能没开 CDP（双击图标正常启动/尚未启动）——原版 launcher 会在此场景
 // 自动 quit 并带参重启客户端；Lite 无 launcher 层，此职责由 daemon 承担（WD_BOOT_CLIENT=0 跳过）。
 let bootClientState = null;
+
+// 能力矩阵 30s 缓存（探测可能触发 Electron 取钥，避免频繁探测）——声明在 handlers 之前（闭包引用顺序）
+let capCache = null;
 
 // ---- HTTP API ----
 const handlers = {
@@ -291,15 +331,12 @@ const handlers = {
     const current = pool.readCurrent();
     const accounts = pool.listAccounts().map((a) => {
       const st = checkin.stateFor(a.uid);
+      const h = health.peekHealth(a.uid);
       let healthStatus = 'ok';
       if (a.missing) healthStatus = 'no_backup';
       else if (st && !st.ok && /401|expired|令牌|token/i.test(st.reason || '')) healthStatus = 'auth_failed';
-      else {
-        const h = health.peekHealth(a.uid);
-        if (h && (h.status === 'auth_failed' || h.expired)) healthStatus = 'auth_failed';
-        else if (h && h.ok === false && h.status === 'error') healthStatus = 'unknown';
-      }
-      const h = health.peekHealth(a.uid);
+      else if (h && (h.status === 'auth_failed' || h.expired)) healthStatus = 'auth_failed';
+      else if (h && h.ok === false && h.status === 'error') healthStatus = 'unknown';
       const credits = h && typeof h.credits === 'number' ? h.credits : null;
       return {
         ...a,
@@ -309,6 +346,9 @@ const handlers = {
         checkinReward: st && st.reward != null ? st.reward : null,
         health: healthStatus,
         credits,
+        // 客户端「积分余额」口径（不含个人体验版包）；面板主显示用，credits 仍为 billing Σ
+        clientCredits: h && typeof h.clientCredits === 'number' ? h.clientCredits : credits,
+        trialCredits: h ? (h.trialCredits || 0) : 0,
         creditUnlimited: h ? h.creditUnlimited === true : false,
         segments: h && h.segments ? h.segments : null,
         earliestExpiry: h ? h.earliestExpiry : null,
@@ -329,9 +369,13 @@ const handlers = {
   switch(id) { return switchAccountFlow(id); },
   switchStart,
   switchPoll,
-  switchRunning() { return !!(switchTask && switchTask.status === 'running'); },
+  switchRunning() { return !!(switchTask && switchTask.status === 'running') || !!switchInFlight; }, // 覆盖自动切号与恢复流程（watchdog 切号宽限窗依赖）
 
   async checkin(id) {
+    // 免费层：单账号手动签到（人点一下）；池级批量属无人值守自动化（Pro）。触发路径：CLI wd checkin [uid] / API
+    if (!id && !license.isPro()) {
+      return { ok: false, code: 'LICENSE_REQUIRED', feature: 'checkin-batch', error: '批量签到需激活后使用；单账号：wd checkin <uid>（关注公众号「科技毒瘤君」回复关键词可获取验证码）' };
+    }
     const ids = id ? [id] : pool.listAccounts().filter((a) => a.enabled && !a.missing).map((a) => a.uid);
     const results = await checkin.checkinAll(ids);
     const ok = results.filter((r) => r.ok).length;
@@ -365,6 +409,7 @@ const handlers = {
       version: VERSION,
       now: Date.now(),
       current: current ? current.nickname : null,
+      license: { configured: license.configured(), pro: license.isPro() }, // 公开只读：仅布尔，不含激活码
       totalCredits: accounts.reduce((n, a) => n + (a.creditUnlimited ? 0 : (a.credits || 0)), 0),
       accounts,
       scheduler: { enabled: sch.enabled, lastRun: sch.lastRun, todayOk: sch.today.ok, todayTotal: sch.today.total, tickMinutes: sch.tickMinutes },
@@ -396,6 +441,8 @@ const handlers = {
   async growthSweep(patch) {
     const id = patch && patch.id;
     if (!id) return { ok: false, error: '缺少账号' };
+    const h = health.peekHealth(String(id));
+    if ((h && h.status === 'auth_failed') || tokenKeepalive.authFailedCached(String(id))) return { ok: false, error: '已跳过：该账号令牌失效（请在账号页重新登录后再试）' };
     return growth.sweepAccount(String(id));
   },
   async growthMakeup(patch) {
@@ -441,13 +488,23 @@ const handlers = {
   // ---- 配置（设置 Tab 数据面；白名单键） ----
   configGet() { return { ok: true, config: scheduler.loadConfig() }; },
   configSet(patch) {
-    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs',
+    const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs', 'autoVendorKeepalive',
       'selectStrategy', 'creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin', 'scheduleTimes', 'excludeUids', 'activeGroup', 'autoGrowthPlus', 'autoNightOwl', 'campaignCodes'];
     const p = {};
     for (const k of allowed) if (patch && k in patch) p[k] = patch[k];
     for (const k of ['scheduleTimes', 'excludeUids', 'campaignCodes']) {
-      if (k in p) p[k] = (Array.isArray(p[k]) ? p[k] : []).map(String).slice(0, 50)
-        .filter((x) => (k === 'scheduleTimes' ? /^\d{1,2}:\d{2}$/.test(x) : /^[A-Za-z0-9_.-]{1,128}$/.test(x)));
+      if (k in p) {
+        if (!Array.isArray(p[k])) { delete p[k]; continue; } // 非数组：拒绝该键（保留旧值），不再静默清空
+        p[k] = p[k].map(String).slice(0, 50)
+          .filter((x) => (k === 'scheduleTimes' ? /^\d{1,2}:\d{2}$/.test(x) && Number(x.split(':')[0]) <= 23 && Number(x.split(':')[1]) <= 59 : /^[A-Za-z0-9_.-]{1,128}$/.test(x)));
+      }
+    }
+    // 布尔开关严格化：手改 config.json / 错误类型（如 "yes"）不再以真值语义意外启用
+    for (const k of ['autoCheckin', 'autoSwitch', 'autoRewardsSweep', 'autoTokenRefresh', 'autoKeepalive', 'repairDirs', 'autoVendorKeepalive']) {
+      if (k in p) {
+        if (p[k] === 'true') p[k] = true; else if (p[k] === 'false') p[k] = false;
+        if (typeof p[k] !== 'boolean') delete p[k];
+      }
     }
     if ('selectStrategy' in p && !poolSelect.STRATEGIES.has(p.selectStrategy)) delete p.selectStrategy;
     if ('activeGroup' in p) {
@@ -511,7 +568,8 @@ const handlers = {
     if (!fromUid || String(fromUid) === current.uid) return { ok: false, error: '源账号无效（不能是当前账号）' };
     const limit = scheduler.loadConfig().keepLimit || 50;
     const srcName = (pool.listAccounts().find((a) => a.uid === fromUid) || {}).nickname || String(fromUid).slice(0, 8);
-    const r = await sessionKeep.preserveSessions(String(fromUid), current.uid, limit);
+    // 与切号/分支/修复共用 #store 锁：并发 preserve 会交叉覆写血缘映射
+    const r = await withUidLock('#store', () => sessionKeep.preserveSessions(String(fromUid), current.uid, limit));
     try {
       sessionKeep.historyAppend({ from: String(fromUid), fromNickname: srcName, to: current.uid, toNickname: current.nickname, copied: r.copied || 0, skipped: r.skipped || 0, failed: r.failed || 0, reason: r.reason || null, trigger: 'manual' });
     } catch (_) {}
@@ -524,10 +582,15 @@ const handlers = {
   modelsRemove(pid) { return models.removeProvider(String(pid || '')); },
   async modelsTest(patch) { return models.testProvider(patch || {}); },
   async modelsFetch(patch) { return models.fetchModels(patch || {}); },
-  modelsCcSwitchScan() { return models.ccSwitchScan(); },
-  modelsCcSwitchImport(patch) { return models.importCcSwitch((patch || {}).items); },
-  modelsMagpieScan() { return models.magpieScan(); },
-  modelsMagpieImport(patch) { return models.importMagpie((patch || {}).items); },
+  async modelsInject(patch) { return models.setInject(String((patch || {}).pid || ''), (patch || {}).inject !== false); },
+  async modelsReconcile() { return models.reconcile(); },
+  modelsOauthStatus() { return oauthVendor.status(); },
+  async modelsOauthStart(patch) { return oauthVendor.start(patch || {}); },
+  async modelsOauthPoll(loginId) { return oauthVendor.poll(String(loginId || '')); },
+  async modelsOauthExchange(patch) { return oauthVendor.exchange(patch || {}); },
+  modelsOauthCancel(patch) { return oauthVendor.cancel(String((patch || {}).loginId || '')); },
+  async modelsOauthPaste(patch) { return oauthVendor.paste(patch || {}); },
+  async gatewayProxy(req, res, url) { return gateway.handle(req, res, url); },
   // 限时免费模型按账号额度（只读）
   async freeQuota(patch) { return require('./free-quota.js').snapshot({ refresh: !!(patch && patch.refresh), uid: (patch && patch.uid) || null }); },
   freeQuotaCatalog(patch) { return require('./free-quota.js').catalog({ refresh: !!(patch && patch.refresh) }); },
@@ -547,10 +610,33 @@ const handlers = {
   // ---- 能力矩阵（启动自检 / 加固） ----
   capabilities(patch) {
     const now = Date.now();
-    if (!(patch && patch.refresh === true) && capCache && now - capCache.at < 30000) return { ok: true, ...capCache.val, cached: true };
-    const val = adapter.probeCapabilities({ cdp });
-    capCache = { at: now, val };
-    return { ok: true, ...val };
+    let val;
+    if (!(patch && patch.refresh === true) && capCache && now - capCache.at < 30000) { val = capCache.val; }
+    else { val = adapter.probeCapabilities({ cdp }); capCache = { at: now, val }; }
+    // license 状态不进 30s 缓存：激活后面板下一次渲染即全解锁（热生效的正反馈时刻）
+    return { ok: true, ...val, license: license.publicState() };
+  },
+
+  // ---- 授权 / 激活（纯本地验签；一次激活永久有效，无到期与续期） ----
+  licenseStatus() { return { ok: true, ...license.publicState() }; },
+  async licenseActivate(patch) {
+    const code = String((patch || {}).code || '');
+    const r = license.activate(code);
+    if (!r.ok) return r;
+    // 激活热生效的正反馈：立即补跑一轮自动化（activation 触发在调度器内豁免 Pro 门）；无启用账号则跳过
+    let kicked = false;
+    try {
+      if (pool.listAccounts().some((a) => a.enabled && !a.missing)) {
+        scheduler.runOnce('activation').catch((e) => log('license', `激活后巡签异常: ${e.message}`));
+        kicked = true;
+      }
+    } catch (_) {}
+    return { ...r, note: r.note || (kicked ? '激活成功：已立即执行一轮自动巡签' : '激活成功') };
+  },
+  licenseClear(patch) {
+    if ((patch || {}).confirm !== true) return { ok: false, confirmRequired: true, error: '清除激活需要 confirm:true 确认（清除后自动化回落免费层）' };
+    license.clear();
+    return { ok: true, ...license.publicState() };
   },
 
   // ---- 令牌主动保活 ----
@@ -654,7 +740,14 @@ const handlers = {
 
   oauthStart() { return oauth.start(); },
   oauthPoll(loginId) { return oauth.poll(loginId); },
-  keepCleanup(opts) { return sessionCleanup.cleanupCopies(opts || {}); },
+  async keepCleanup(opts) {
+    // 破坏性操作 confirm 门槛（与 repair/prune 一致）：缺省只预览，confirm:true 才真正删除
+    const j = opts || {};
+    const confirm = j.confirm === true;
+    const dryRun = j.dryRun === true || !confirm;
+    const r = await withUidLock('#store', () => sessionCleanup.cleanupCopies({ targetUid: j.targetUid || j.uid || null, dryRun }));
+    return { ...r, ...(dryRun && j.dryRun === false ? { confirmRequired: true, note: '实际删除需同时传 confirm:true' } : {}) };
+  },
   // 打开外部 URL（仅官方域名白名单；面板邀请页等）
   openUrl(url) {
     const u = String(url || '');
@@ -681,8 +774,8 @@ const handlers = {
   groupsSetAccount(patch) { const j = patch || {}; return groups.setAccountGroup(String(j.id || ''), j.group); },
   trashList(patch) { return trash.list({ kind: (patch || {}).kind }); },
   trashRestore(patch) { return trash.restore(String((patch || {}).id || '')); },
-  trashPurge(patch) { return trash.purge(String((patch || {}).id || '')); },
-  trashEmpty(patch) { return trash.empty({ olderThanDays: Number((patch || {}).olderThanDays) || 30 }); },
+  trashPurge(patch) { const j = patch || {}; return trash.purge(String(j.id || ''), { confirm: j.confirm === true }); },
+  trashEmpty(patch) { const j = patch || {}; return trash.empty({ olderThanDays: Number(j.olderThanDays) || 30, confirm: j.confirm === true }); },
   configPackExport() { return configPack.exportPack(); },
   configPackImport(patch) { const j = patch || {}; return configPack.importPack(j.pack, { confirm: j.confirm === true }); },
 
@@ -707,10 +800,11 @@ const handlers = {
   async sessionCompare(rootId) { return sessionSync.compareGroup(String(rootId || '')); },
   async sessionSync(patch) {
     const j = patch || {};
-    return sessionSync.syncIncremental({
+    // 与其它会话写入共用 #store 锁：并发 sync 的读-改-写会静默丢一次追加
+    return withUidLock('#store', () => sessionSync.syncIncremental({
       fromUid: j.fromUid, toUid: j.toUid, sessionId: j.sessionId,
       dryRun: j.dryRun !== false, confirm: j.confirm === true,
-    });
+    }));
   },
   sessionLinksCleanup(patch) { const j = patch || {}; return sessionSync.cleanupLinks({ dryRun: j.dryRun !== false, confirm: j.confirm === true }); },
 
@@ -718,6 +812,8 @@ const handlers = {
   async growthPlus(patch) {
     const j = patch || {};
     if (!j.id) return { ok: false, error: '缺少账号' };
+    const h = health.peekHealth(String(j.id));
+    if ((h && h.status === 'auth_failed') || tokenKeepalive.authFailedCached(String(j.id))) return { ok: false, error: '已跳过：该账号令牌失效（请在账号页重新登录后再试）' };
     return growthPlus.sweepAll(String(j.id), { campaignCodes: scheduler.loadConfig().campaignCodes || [] });
   },
   async growthActivity(patch) {
@@ -750,9 +846,6 @@ server.listen({ host: '127.0.0.1', port: PORT }, () => {
 });
 server.on('error', (e) => { log('boot', `端口监听失败: ${e.message}`); process.exit(1); });
 
-// ---- 能力矩阵（30s 缓存：探测可能触发 Electron 取钥，避免频繁探测） ----
-let capCache = null;
-
 // ---- 自动签到调度器（每日自动；面板不设手动签到入口） ----
 scheduler.start();
 // 自动更新联动：scheduler 发现可自动应用的新版本后回调（watchdog 在跑时退出由它拉起新版）
@@ -772,5 +865,18 @@ scheduler.setAutoSwitcher(async (toUid) => {
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => { log('boot', `收到 ${sig}，退出`); try { sleep.shutdown(); } catch (_) {} cdp.stop(); releaseInstanceLock(); process.exit(0); });
 }
-process.on('uncaughtException', (e) => log('error', `未捕获异常: ${e.message}\n${(e.stack || '').split('\n')[1] || ''}`));
+// 未捕获异常：记日志并继续（避免单点异常杀死常驻服务），但 5 分钟内连续 ≥5 次
+// 说明进程状态可能已损坏——退出交由 watchdog 拉起干净实例
+let uncaughtCount = 0, uncaughtWindowStart = 0;
+process.on('uncaughtException', (e) => {
+  const now = Date.now();
+  if (now - uncaughtWindowStart > 5 * 60 * 1000) { uncaughtWindowStart = now; uncaughtCount = 0; }
+  uncaughtCount++;
+  log('error', `未捕获异常(${uncaughtCount}): ${e.message}\n${(e.stack || '').split('\n')[1] || ''}`);
+  if (uncaughtCount >= 5) {
+    log('error', '5 分钟内未捕获异常过多，退出交由 watchdog 重启');
+    try { releaseInstanceLock(); } catch (_) {}
+    process.exit(1);
+  }
+});
 process.on('unhandledRejection', (e) => log('error', `未处理拒绝: ${(e && e.message) || e}`));

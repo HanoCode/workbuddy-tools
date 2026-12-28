@@ -22,16 +22,21 @@ function homeDir(platform = process.platform) {
   if (platform === 'win32') return process.env.USERPROFILE || os.homedir();
   return process.env.HOME || os.homedir();
 }
+// XDG 规范：变量必须为绝对路径，否则忽略回退默认值（防手改环境变量把数据写进相对路径）
+function xdgEnv(name, fallback) {
+  const v = process.env[name];
+  return v && path.isAbsolute(v) ? v : fallback;
+}
 function appSupport(platform = process.platform) {
   if (platform === 'win32') return process.env.APPDATA || path.join(homeDir(platform), 'AppData', 'Roaming');
-  if (platform === 'linux') return process.env.XDG_CONFIG_HOME || path.join(homeDir(platform), '.config');
+  if (platform === 'linux') return xdgEnv('XDG_CONFIG_HOME', path.join(homeDir(platform), '.config'));
   return path.join(homeDir(platform), 'Library', 'Application Support');
 }
 // 扩展数据根（CodeBuddyExtension 登录凭据所在）：Windows 为 %LOCALAPPDATA%，
 // Linux 为 $XDG_DATA_HOME，macOS 与应用支持根相同。与参考实现 scripts/platform.js 对齐。
 function dataSupport(platform = process.platform) {
   if (platform === 'win32') return process.env.LOCALAPPDATA || path.join(homeDir(platform), 'AppData', 'Local');
-  if (platform === 'linux') return process.env.XDG_DATA_HOME || path.join(homeDir(platform), '.local', 'share');
+  if (platform === 'linux') return xdgEnv('XDG_DATA_HOME', path.join(homeDir(platform), '.local', 'share'));
   return appSupport(platform);
 }
 function wbRoot() { return process.env.WD_WB_ROOT || path.join(homeDir(), '.workbuddy'); }

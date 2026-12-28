@@ -77,29 +77,43 @@ function exportPool(passphrase) {
   return { ok: true, file, accounts: accounts.length, models: body.models.length, note: '文件已写入本机 exports 目录（0600）' };
 }
 
-// 导入：解密 → 合并落池（同名且同字节跳过；meta 按 uid 合并保留旧字段）
+// 导入 uid 白名单：与 pool.switchAccount 同源的字符集，但额外禁止点开头（导入 uid 来自外部信封，需防路径意外）
+const IMPORT_UID_RE = /^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,127}$/;
+
+// 导入：解密 → 合并落池（同名且同字节跳过；本地已有且内容不同 → 旧备份先入回收站再覆盖；meta 按 uid 合并保留旧字段）
 function importPool(passphrase, envelope) {
   let body;
   try { body = decryptJSON(envelope, passphrase); }
   catch (e) { return { ok: false, error: /bad decrypt|Invalid|not a valid|Unsupported|authenticate/i.test(e.message) ? '口令错误或文件损坏' : e.message }; }
-  let imported = 0, skipped = 0;
-  for (const acc of body.accounts || []) {
+  if (!body || !Array.isArray(body.accounts)) return { ok: false, error: '导出文件缺少 accounts 数组（文件损坏或版本不符）' };
+  const trash = require('./trash.js');
+  try { fs.mkdirSync(pool.ACCOUNTS_DIR, { recursive: true }); } catch (_) {}
+  let imported = 0, skipped = 0, trashed = 0;
+  for (const acc of body.accounts) {
     try {
-      const file = path.join(pool.ACCOUNTS_DIR, `${acc.uid}.info`);
+      const uid = String(acc && acc.uid || '');
+      if (!IMPORT_UID_RE.test(uid)) { skipped++; continue; } // 非法 uid：不落盘、不越界
+      const file = path.join(pool.ACCOUNTS_DIR, `${uid}.info`);
       const prev = (() => { try { return fs.readFileSync(file); } catch (_) { return null; } })();
       const raw = unb64(acc.ext);
       if (prev && prev.equals(raw)) { skipped++; continue; }
+      if (prev) {
+        // 覆盖本地已有备份前先入回收站（README 承诺：破坏性覆盖先入站）
+        const t = trash.put('pool-import', [file], { label: `uid ${uid.slice(0, 8)}…（导入覆盖前备份）` });
+        if (t.ok) trashed++;
+      }
       atomicWrite(file, raw, 0o600);
-      if (acc.app) atomicWrite(path.join(pool.APPAUTH_DIR, `${acc.uid}.info`), unb64(acc.app), 0o600);
+      if (acc.app) atomicWrite(path.join(pool.APPAUTH_DIR, `${uid}.info`), unb64(acc.app), 0o600);
       imported++;
     } catch (_) { skipped++; }
   }
-  // meta 合并（不覆盖本机已有字段）
+  // meta 合并（不覆盖本机已有字段；跳过原型链危险键）
   try {
     const metaPath = path.join(DATA_DIR, 'meta.json');
     const local = (() => { try { return JSON.parse(fs.readFileSync(metaPath, 'utf8')); } catch (_) { return { accounts: {} }; } })();
     const incoming = (body.meta && body.meta.accounts) || {};
     for (const [uid, m] of Object.entries(incoming)) {
+      if (!IMPORT_UID_RE.test(String(uid))) continue;
       local.accounts = local.accounts || {};
       local.accounts[uid] = { ...m, ...local.accounts[uid] };
     }
@@ -111,8 +125,8 @@ function importPool(passphrase, envelope) {
     for (const m of body.models || []) if (!managed[m.id]) managed[m.id] = { name: m.name, url: m.url, apiKey: m.apiKey, importedAt: Date.now() };
     models.managedWrite(managed);
   } catch (_) {}
-  log('transfer', `号池导入：新增 ${imported} · 跳过 ${skipped}`);
-  return { ok: true, imported, skipped, total: (body.accounts || []).length, exportedAt: body.exportedAt || null, note: '导入完成；账号列表刷新后可见' };
+  log('transfer', `号池导入：新增 ${imported} · 跳过 ${skipped}${trashed ? ` · 旧备份入站 ${trashed}` : ''}`);
+  return { ok: true, imported, skipped, trashed, total: body.accounts.length, exportedAt: body.exportedAt || null, note: '导入完成；账号列表刷新后可见' };
 }
 
-module.exports = { exportPool, importPool };
+module.exports = { exportPool, importPool, encryptJSON }; // encryptJSON 供测试构造合法信封

@@ -39,6 +39,14 @@ function stateSave(uid, entry) {
 async function checkinUidInner(uid) {
   const done = stateFor(uid);
   if (done && done.ok) return { uid, ok: true, skipped: true, reason: '今日已签到' };
+  // INACTIVE（活动未开启/已结束）当日不再每拍重试：上次尝试 1 小时内直接跳过，
+  // 仍保留整点级重试以覆盖「活动当天稍后开启」的场景
+  if (done && done.status === 'INACTIVE' && done.at) {
+    const at = Date.parse(String(done.at).replace(' ', 'T'));
+    if (Number.isFinite(at) && Date.now() - at < 3600 * 1000) {
+      return { uid, ok: false, skipped: true, status: 'INACTIVE', reason: '签到活动未开启（1 小时内不重试）' };
+    }
+  }
   const token = await keyring.validTokenForUid(uid);
   if (!token) return { uid, ok: false, reason: '无可用令牌（备份缺失或取钥失败）' };
   const host = keyring.jwtHost(token) || 'https://www.codebuddy.cn';

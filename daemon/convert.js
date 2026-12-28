@@ -20,17 +20,20 @@ function isEnv(v) { return !!v && typeof v === 'object' && v.$wbEncrypted === 1 
 
 function convert({ uid, nickname, extJson, appTemplate }) {
   if (!isEnv(appTemplate.auth && appTemplate.auth.accessToken)) return { ok: false, reason: '应用级模板缺少信封（先让客户端正常登录一次）' };
-  const key = keyring.staticKey();
+  // 取钥/信封解析都可能抛（客户端未运行、信封损坏）——契约是「任何一步失败返回 {ok:false}」，不外抛
+  let key, tmplAccess, tmplNick, tmplRefresh;
+  try {
+    key = keyring.staticKey();
+    tmplAccess = keyring.envelopeOf(appTemplate.auth.accessToken);
+    // nick 信赖卡：优先 account.nickname 信封，否则用 accessToken 信封
+    tmplNick = isEnv(appTemplate.account && appTemplate.account.nickname) ? keyring.envelopeOf(appTemplate.account.nickname) : tmplAccess;
+    tmplRefresh = isEnv(appTemplate.auth.refreshToken) ? keyring.envelopeOf(appTemplate.auth.refreshToken) : tmplAccess;
+  } catch (e) { return { ok: false, reason: `取钥或信封解析失败: ${e.message}` }; }
   const extAuth = extJson.auth || {};
   const get = (v) => (typeof v === 'string' ? v : null);
   const access = get(extAuth.accessToken);
   const refresh = get(extAuth.refreshToken);
   if (!access) return { ok: false, reason: '扩展层备份无明文 accessToken（未解密）' };
-
-  const tmplAccess = keyring.envelopeOf(appTemplate.auth.accessToken);
-  // nick 信赖卡：优先 account.nickname 信封，否则用 accessToken 信封
-  const tmplNick = isEnv(appTemplate.account && appTemplate.account.nickname) ? keyring.envelopeOf(appTemplate.account.nickname) : tmplAccess;
-  const tmplRefresh = isEnv(appTemplate.auth.refreshToken) ? keyring.envelopeOf(appTemplate.auth.refreshToken) : tmplAccess;
 
   const now = Date.now();
   const expiresIn = Number(extAuth.expiresAt || 0) ? Math.max(1, Math.round((Number(extAuth.expiresAt) - now) / 1000)) : Number(extAuth.expiresIn || 86400);
@@ -72,7 +75,7 @@ function convert({ uid, nickname, extJson, appTemplate }) {
 function convertAndStore(uid, nickname) {
   const extFile = path.join(pool.ACCOUNTS_DIR, `${uid}.info`);
   let extJson; try { extJson = JSON.parse(fs.readFileSync(extFile, 'utf8')); } catch (_) { return { ok: false, reason: '扩展层备份缺失' }; }
-  keyring.decryptAuthJson(extJson); // 信封 → 明文（密钥来自官方 Electron 绑定）
+  try { keyring.decryptAuthJson(extJson); } catch (e) { return { ok: false, reason: `凭据解密失败: ${e.message}` }; } // 信封 → 明文（密钥来自官方 Electron 绑定）
   let appTemplate; try { appTemplate = JSON.parse(fs.readFileSync(APP_AUTH_FILE, 'utf8')); } catch (_) { return { ok: false, reason: '应用级模板不可读（客户端未登录过？）' }; }
   const r = convert({ uid, nickname: nickname || pool.displayName(uid, null), extJson, appTemplate });
   if (!r.ok) { log('convert', `转换失败 uid=${String(uid).slice(0, 8)}…: ${r.reason}`); return r; }

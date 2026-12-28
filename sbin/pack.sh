@@ -48,14 +48,10 @@ EOF
     done
   fi
 
-  # 校验 daemon 版本号与包版本一致（支持字面量或从 package.json 单一来源读取）
-  DAEMON_V=$(node -e "
-const fs=require('fs');
-const s=fs.readFileSync(process.argv[1],'utf8');
-const m=s.match(/const VERSION\s*=\s*'([^']+)'/);
-process.stdout.write(m ? m[1] : require(process.argv[2]).version);
-" "$STAGE/daemon/daemon.js" "$STAGE/package.json")
-  [ "$DAEMON_V" = "$VERSION" ] || { echo "✗ 版本不一致: daemon=$DAEMON_V package=$VERSION"; exit 1; }
+  # 校验：daemon 运行时从 package.json 读版本（b3ea230 语义），包内 package.json 必须与发布版本一致
+  # （原正则永远匹配不到 daemon.js 的 IIFE 写法、回落读同一 package.json 自比，校验形同虚设）
+  PKG_V=$(node -p "require(process.argv[1]).version" "$STAGE/package.json")
+  [ "$PKG_V" = "$VERSION" ] || { echo "✗ 版本不一致: package.json=$PKG_V 发布=$VERSION（daemon 运行时按 package.json 上报版本，请对齐后重打包）"; exit 1; }
 done
 
 # Windows .cmd 必须纯 CRLF（裸 LF 会让 cmd.exe 解析括号块失败）

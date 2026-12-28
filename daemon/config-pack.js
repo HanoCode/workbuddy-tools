@@ -88,10 +88,12 @@ function importPack(pack, { confirm = false } = {}) {
   const p = preview(pack);
   if (!p.ok) return p;
   if (!confirm) return p;
-  // 导入前备份当前配置到回收站（可恢复）
+  // 导入前备份当前配置到回收站（可恢复）；全新安装无文件可备份时直接继续（原先误判失败中止）
   const files = [path.join(DATA_DIR, 'config.json'), groups.FILE, path.join(DATA_DIR, 'meta.json')].filter((f) => fs.existsSync(f));
-  const backup = trash.put('config', files, { label: '配置包导入前备份' });
-  if (!backup.ok) return { ok: false, error: '配置备份失败，已中止导入: ' + backup.error };
+  if (files.length) {
+    const backup = trash.put('config', files, { label: '配置包导入前备份' });
+    if (!backup.ok) return { ok: false, error: '配置备份失败，已中止导入: ' + backup.error };
+  }
 
   const safeSettings = {};
   for (const [k, v] of Object.entries(pack.settings || {})) if (SETTINGS_WHITELIST.includes(k)) safeSettings[k] = v;

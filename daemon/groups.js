@@ -6,7 +6,8 @@ const pool = require('./pool.js');
 
 const FILE = path.join(DATA_DIR, 'groups.json');
 const MAX_GROUPS = 50;
-const ID_RE = /^[A-Za-z0-9_-]{1,48}$/;
+// 拒绝 __proto__/constructor/prototype 作为分组 id：赋值会触发原型链 setter，JSON.stringify 静默丢失
+const ID_RE = /^(?!__proto__$|constructor$|prototype$)[A-Za-z0-9_-]{1,48}$/;
 
 function read() {
   const j = readJson(FILE, {}) || {};

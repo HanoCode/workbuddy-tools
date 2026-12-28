@@ -104,7 +104,7 @@ sh scripts/wdctl.sh watchdog start|stop|status   # watchdog: exponential-backoff
 bash scripts/relaunch-with-cdp.sh       # legacy macOS entry (still supported)
 sbin/pack.sh       # package three platform zips + individual SHA-256
 sbin/release.sh    # tag + GitHub Release (uploads every platform asset)
-npm test           # offline unit tests (15 suites, synthetic temp data)
+npm test           # offline unit tests (31 suites: 15 functional + 7 cross-platform matrix + 9 regression)
 ```
 
 Console: `http://127.0.0.1:47832/console`
@@ -152,6 +152,24 @@ WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches ea
 12. Growth plus: `POST /api/growth/plus` on one account; `autoNightOwl` stays off by default.
 13. Groups / trash / config pack: check `GET /api/config-pack/export` for absence of credentials before import.
 
+### Cross-platform verification matrix (v0.3.1)
+
+No Windows/Linux machine is available here, so branches are covered by **platform injection** (child process with a spoofed `process.platform` plus matching env vars) and **real release artifacts**. `npm test` (31 suites, 7 matrix + 9 regression) is the reproducible part.
+
+| Verified | Windows | Linux | macOS |
+|---|---|---|---|
+| App-support / extension-data roots, login + app-level credential dirs | `%APPDATA%`, `%LOCALAPPDATA%` | `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME` | `~/Library/Application Support` |
+| Client binary candidates & discovery (faked install dirs) | `%LOCALAPPDATA%/Programs` → `WorkBuddy.exe` | `~/.local/share`, `/opt`, executable files only | `*.app` bundles |
+| Autostart branch | schtasks (task name / `cmd.exe /c` command) | systemd user unit (`[Unit]` / `ExecStart` / `WantedBy`) | launchd |
+| Client process detection | `powershell.exe` matched on `ExecutablePath`; empty output is not "running" | `ps`/`pgrep` | `ps`/`pgrep` |
+| Unified entry `bin/wdctl.js status` (run under injected platform) | `platform win32`, default data root `%APPDATA%/WorkDaddy` | `platform linux`, default data root `$XDG_CONFIG_HOME/WorkDaddy` | live daemon v0.3.1 |
+| Root launcher in package | `.cmd` static checks (no `cmd.exe`) | `sh status.sh` passes | `sh status.sh` passes |
+| Artifact checks | 6 `.cmd` pure CRLF / ASCII, balanced parens, `cd` base and Node lookup chain | 3 root `.sh` exec bits + `sh -n` | same |
+
+Artifacts & release: each archive has 66 files / 48 JS files; shared sources are byte-identical across all three; every packaged JS passes `node --check`; SHA-256 matches the local zips; the 3 zips downloaded from the v0.3.1 Release match the local rebuild entry-by-entry (66/66), with zip-hash differences caused only by entry timestamps.
+
+**Boundary (still needs real machines)**: `cmd.exe` / `powershell.exe` / `schtasks` and `systemctl --user` were not executed; platform injection does not change Node's `path` implementation (posix here), so Windows backslash paths rest on `path.win32` semantics and the official layout convention.
+
 ## Troubleshooting: "Cannot connect to local service"
 
 ```bash
@@ -164,6 +182,18 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.pl
 ```
 
 The panel retries with backoff (2s→20s); once the daemon is back, no page refresh is needed.
+
+## Activation & Pro features
+
+Core features are free forever (account pool, switching, per-account manual check-in, health checks, session maintenance, model management, auto-update — everything manual). **Unattended automation** is a Pro capability with a one-time activation (permanent; no expiry, no renewal, never re-triggered by updates):
+
+- Scheduled auto check-in, rewards sweep, growth-plus / night-owl, token / activity keepalive
+- Pool-wide batch check-in (`wd checkin`), encrypted pool export/import (migration), config pack
+- WorkBuddy family multi-instance management, session incremental sync, credit usage sync
+
+**How to activate**: follow the WeChat official account **科技毒瘤君** (TechTumor), send the keyword, then paste the code. The in-client panel shows an activation card on the Accounts tab (dismissible, never a popup); CLI: `wd activate <code>`.
+
+Design principles (anti-annoyance): no modal popups, zero UI traces after activation, and no dead-end lockouts — the free tier always works and the worst case is falling back to it. Source builds without an embedded public key in `daemon/license.js` run fully unlocked with no activation UI at all.
 
 ## Referral
 

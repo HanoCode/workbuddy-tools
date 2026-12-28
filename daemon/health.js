@@ -25,9 +25,16 @@ function peekHealth(uid) {
 
 // 防御性解析。真实结构（2026-12-26 实测 /v2/billing/meter/get-user-resource）：
 //   data.Response.Data.{TotalCount, TotalDosage, Accounts:[{CapacityRemain, CapacitySize,
-//   CapacityUnit:'credits', PackageName, PackageCode, DeductionEndTime, Status}]}
+//   CapacityUnit:'credits', PackageName, PackageCode, SubProductCode, DeductionEndTime, Status}]}
 // credits = Σ CapacityRemain；segments 按 DeductionEndTime 升序（先到期先用）。
 // 同时保留旧字段名兜底（TotalCredits/creditSegments，官方漂移过命名）。
+//
+// 口径拆分（2026-12-28 实测）：客户端「积分余额」不含个人体验版包
+// （SubProductCode=sp_tcaca_codebuddy_ide，实测 1785.81 = Σ2285.81 − 体验版500）；
+// 裂变/补偿等 bonus 包（sp_tcaca_codebuddyide_bonus_pack）计入余额。
+//   credits      = billing Σ 全口径（调度/切号门槛沿用，体验版也可用掉的额度）
+//   clientCredits= 客户端「积分余额」口径（面板展示用）= credits − trialCredits
+//   trialCredits = 体验版包剩余；segments[].trial 标记体验版分段
 function parseCredits(data) {
   if (!data || typeof data !== 'object') return null;
   const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(n) ? n : null; };
@@ -42,11 +49,16 @@ function parseCredits(data) {
         expiresAt: num(a.DeductionEndTime) ?? null,
         source: String(a.PackageName || a.PackageCode || ''),
         packageCode: String(a.PackageCode || ''),
+        trial: String(a.SubProductCode || '') === 'sp_tcaca_codebuddy_ide' || /体验版/.test(String(a.PackageName || '')),
       }))
       .filter((s) => s.remaining > 0)
       .sort((a, b) => (a.expiresAt || 0) - (b.expiresAt || 0));
+    const credits = segments.reduce((n, s) => n + s.remaining, 0);
+    const trialCredits = segments.reduce((n, s) => n + (s.trial ? s.remaining : 0), 0);
     return {
-      credits: segments.reduce((n, s) => n + s.remaining, 0),
+      credits,
+      clientCredits: credits - trialCredits,
+      trialCredits,
       creditUnlimited: false,
       segments: segments.slice(0, 6),
       segmentTotal: segments.length,
@@ -61,10 +73,12 @@ function parseCredits(data) {
       total: num(s.total) ?? 0,
       expiresAt: num(s.expiresAt) ?? null,
       source: String(s.source || s.name || ''),
+      trial: false,
     }))
     .filter((s) => s.total > 0)
     .sort((a, b) => (a.expiresAt || 0) - (b.expiresAt || 0));
-  return { credits: credits ?? segments.reduce((n, s) => n + s.remaining, 0), creditUnlimited: unlimited, segments: segments.slice(0, 6) };
+  const total = credits ?? segments.reduce((n, s) => n + s.remaining, 0);
+  return { credits: total, clientCredits: total, trialCredits: 0, creditUnlimited: unlimited, segments: segments.slice(0, 6) };
 }
 
 // 积分查询（带缓存）。失败抛错由调用方决定如何呈现。
@@ -93,7 +107,9 @@ async function fetchCredits(uid) {
         creditCache.set(uid, entry);
         return { ...parsed, cached: false };
       }
-      if (r.status === 401 || code === 401 || /令牌|token|登录/i.test(String((j && (j.msg || j.message)) || ''))) {
+      // 失效判定收紧：裸含「token/登录」的普通错误消息（如 500 的 token service 报错）不再误判为 auth_failed
+      // （误判会被缓存进健康态并驱动自动切号）
+      if (r.status === 401 || code === 401 || /令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(String((j && (j.msg || j.message)) || ''))) {
         const e = new Error('令牌失效'); e.code = 'auth_failed'; throw e;
       }
       last = `${r.status} ${code ?? ''} ${String((j && (j.msg || j.message)) || '').slice(0, 60)}`;
@@ -116,6 +132,8 @@ async function checkUid(uid) {
     const entry = {
       ok: true, status: 'ok',
       credits: c.creditUnlimited ? null : c.credits,
+      clientCredits: c.creditUnlimited ? null : (typeof c.clientCredits === 'number' ? c.clientCredits : c.credits),
+      trialCredits: c.trialCredits || 0,
       creditUnlimited: c.creditUnlimited === true,
       segments: c.segments || [],
       earliestExpiry: earliest,
@@ -129,6 +147,8 @@ async function checkUid(uid) {
     const entry = {
       ok: false, status, reason: e.message, expired: status === 'auth_failed',
       credits: prev && typeof prev.credits === 'number' ? prev.credits : null,
+      clientCredits: prev && typeof prev.clientCredits === 'number' ? prev.clientCredits : (prev && typeof prev.credits === 'number' ? prev.credits : null),
+      trialCredits: prev ? (prev.trialCredits || 0) : 0,
       creditUnlimited: prev ? prev.creditUnlimited === true : false,
       segments: prev ? prev.segments : null,
       earliestExpiry: prev ? prev.earliestExpiry : null,

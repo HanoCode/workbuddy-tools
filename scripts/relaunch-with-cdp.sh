@@ -72,7 +72,8 @@ relaunch_client() {
 wait_injected() {
   say "→ 等待面板注入…"
   for i in $(seq 1 30); do
-    ok=$(curl -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" | sed -n 's/.*"injected":\([a-z]*\).*/\1/p')
+    # 取首个 injected 字段（原贪婪 sed 会命中 JSON 里最后一次出现，多实例状态时可能取错）
+    ok=$(curl -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" | grep -o '"injected":[a-z]*' | head -1 | cut -d: -f2)
     [ "$ok" = "true" ] && { say "✓ 面板已注入 ${APP_NAME}（右下角蓝色机器人按钮）"; return 0; }
     sleep 1
   done

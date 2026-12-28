@@ -24,7 +24,8 @@ echo "[dev] profile=$PROFILE api=$WBSWITCH_PORT cdp=$WBSWITCH_CDP_PORT data=$WD_
 
 if [ "$NO_CLIENT" != "--no-client" ] && ! curl -sf --max-time 1 "http://127.0.0.1:$WBSWITCH_CDP_PORT/json/version" >/dev/null 2>&1; then
   echo "[dev] 拉起客户端（NODE_ENV=development → CDP 开放）…"
-  pkill -f "$(basename "$(dirname "$APP_BIN")")/Contents/MacOS/Electron" 2>/dev/null || true
+  # 杀掉残留的旧客户端（按可执行文件路径精确匹配；原写法展开成 MacOS/Contents/MacOS/Electron 永远匹配不到）
+  pkill -f "$APP_BIN" 2>/dev/null || true
   sleep 1
   NODE_ENV=development WORKBUDDY_REMOTE_DEBUGGING_PORT="$WBSWITCH_CDP_PORT" \
     nohup "$APP_BIN" "--remote-debugging-port=$WBSWITCH_CDP_PORT" >/dev/null 2>&1 &

@@ -32,9 +32,10 @@ const PERF_HIDE = `(() => {
 })()`;
 
 class CdpChannel {
-  constructor({ port = 9222, onBackup }) {
+  constructor({ port = 9222, onBackup, onConnected }) {
     this.port = port;
     this.onBackup = onBackup || (() => {});
+    this.onConnected = onConnected || null; // 客户端（重）连上并完成注入后触发一次（models reconcile 用）
     this.ws = null;
     this.seq = 0;
     this.pending = new Map(); // id → {resolve,reject}
@@ -108,7 +109,12 @@ class CdpChannel {
     // 先隐藏官方性能浮层，再挂面板（register：预置到后续新文档，刷新/切号导航不闪现）
     await this.hidePerfMonitor(true);
     this.log(`已连接 target=${String(this.targetUrl).slice(0, 60)}`);
-    setTimeout(() => this.inject('connect'), 800);
+    setTimeout(() => {
+      this.inject('connect').then((ok) => {
+        // 注入成功才视为「客户端已就绪」：给启动重写 models.json 的路径让路（约启动后 6s，回调侧再延迟）
+        if (ok && typeof this.onConnected === 'function') { try { this.onConnected(); } catch (_) {} }
+      }).catch(() => {});
+    }, 800);
   }
 
   onMessage(raw) {

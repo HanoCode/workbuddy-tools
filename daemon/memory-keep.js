@@ -83,9 +83,10 @@ function migrateMemory(sourceUid, targetUid) {
       : `${sp.header}\n${merged}\n`;
     out = updateRawJsonMirror(out, targetUid, merged);
   } else if (dstRaw) {
-    // 未知格式：标记块追加在文件末尾（不破坏既有内容）
+    // 未知格式（无 Memory Block 头）：补上标准节头再追加标记块——
+    // 否则下次 splitMemFile 仍解析失败，每次切换都会整块重复追加（不幂等、无限膨胀）
     merged = block;
-    out = `${dstRaw.replace(/\s+$/, '')}\n\n${block}\n`;
+    out = `${dstRaw.replace(/\s+$/, '')}\n\n## Memory Block\n${merged}\n\n---\n`;
   } else {
     // 目标无记忆文件：按官方模板新建（客户端登录后即可读到）
     const now = new Date().toISOString();
@@ -95,7 +96,7 @@ function migrateMemory(sourceUid, targetUid) {
   }
 
   try {
-    atomicWrite(memPath(targetUid), out, 0o644);
+    atomicWrite(memPath(targetUid), out, 0o600);
     log('memory', `记忆迁移 ${String(sourceUid).slice(0, 8)}…→${String(targetUid).slice(0, 8)}… ${updated ? '刷新' : '并入'}（${own.length} 字符）`);
     return { migrated: 1, updated };
   } catch (e) { return { migrated: 0, skipped: 1, reason: e.message }; }

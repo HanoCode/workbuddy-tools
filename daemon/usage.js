@@ -156,12 +156,20 @@ function cleanCache() {
   } catch (_) {}
 }
 
+// 日期字符串解析为本地时区日界（Date.parse('YYYY-MM-DD') 按规范是 UTC 午夜，会随本地时区漂移）
+function parseLocalDate(s, endOfDay = false) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || '').trim());
+  if (!m) return null;
+  const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 0, 0, 0, 0);
+  return endOfDay ? d.getTime() + 86400000 - 1 : d.getTime();
+}
+
 function bounds(days, from, until) {
   const n = Math.max(1, Math.min(90, Number(days) || 7));
   const now = Date.now();
   const start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - (n - 1));
-  const lower = from ? Date.parse(from) : start.getTime();
-  const upper = until ? (Date.parse(until) + 86400000 - 1) : now;
+  const lower = from ? (parseLocalDate(from) ?? Date.parse(from)) : start.getTime();
+  const upper = until ? ((parseLocalDate(until, true) ?? (Date.parse(until) + 86400000 - 1))) : now;
   return { lower: Number.isFinite(lower) ? lower : start.getTime(), upper: Number.isFinite(upper) ? Math.min(upper, now) : now, days: n };
 }
 
@@ -316,4 +324,20 @@ function queryCredits({ days = 7, uid } = {}) {
   };
 }
 
-module.exports = { scanTokens, syncCredits, syncCreditsUid, queryCredits };
+// 积分用量行按日清理：usage.db 是全库唯一无界增长的存储，日清理只保留最近 keepDays 天
+function pruneOld(keepDays = 90) {
+  let removed = 0;
+  try {
+    const n = Math.max(30, Math.min(365, Math.round(Number(keepDays) || 90)));
+    const cutoff = new Date(); cutoff.setDate(cutoff.getDate() - n);
+    const cutoffDay = localDay(cutoff.getTime());
+    if (!cutoffDay) return 0;
+    const db = usageDb();
+    const info = db.prepare('DELETE FROM credit_usage WHERE usage_date < ? AND usage_date != \'\'').run(cutoffDay);
+    removed = Number(info.changes) || 0;
+    if (removed > 0) log('usage', `积分用量清理：删除 ${cutoffDay} 之前的 ${removed} 行`);
+  } catch (_) {}
+  return removed;
+}
+
+module.exports = { scanTokens, syncCredits, syncCreditsUid, queryCredits, pruneOld };

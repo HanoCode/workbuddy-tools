@@ -98,7 +98,7 @@ async function poll(loginId) {
   }
   const nickname = account.nickname || account.name || `账号 ${String(uid).slice(0, 8)}`;
 
-  // 以当前登录文件为模板合成信封（保留官方结构；token 字段为明文——官方侧会在下次刷新时轮换）
+  // 以当前登录文件为模板合成信封（保留官方结构；token 按原信封模板封装——与官方备份一致，绝不降级明文）
   const template = readJson(AUTH_FILE) || {};
   const now = Date.now();
   const expiresIn = Number(tk.expiresIn || tk.expires_in || 0);
@@ -107,25 +107,43 @@ async function poll(loginId) {
     uid, nickname, uin: account.uin || '', type: account.type || 'personal', lastLogin: 'True',
   });
   const newAuth = Object.assign({}, template.auth || {}, {
-    accessToken: access,
-    refreshToken: refresh || undefined,
     tokenType: 'Bearer',
     domain: (account.domain || template.auth && template.auth.domain || 'www.codebuddy.cn'),
     lastRefreshTime: String(now),
   });
-  if (expiresIn) newAuth.expiresAt = String(now + expiresIn * 1000);
-  if (refreshExpiresIn) newAuth.refreshExpiresAt = String(now + refreshExpiresIn * 1000);
+  // 过期时间不继承模板旧值：官方响应未给出时显式删除，避免健康检查把新登录误判为已过期
+  if (expiresIn) newAuth.expiresAt = String(now + expiresIn * 1000); else delete newAuth.expiresAt;
+  if (refreshExpiresIn) newAuth.refreshExpiresAt = String(now + refreshExpiresIn * 1000); else delete newAuth.refreshExpiresAt;
+  try {
+    const keyring = require('./keyring.js');
+    const key = keyring.staticKey();
+    if (keyring.isEnvelope(template.auth && template.auth.accessToken)) {
+      const envT = keyring.envelopeOf(template.auth.accessToken);
+      const envR = keyring.isEnvelope(template.auth && template.auth.refreshToken) ? keyring.envelopeOf(template.auth.refreshToken) : envT;
+      newAuth.accessToken = keyring.sealValue(access, envT, key);
+      if (refresh) newAuth.refreshToken = keyring.sealValue(refresh, envR, key);
+    } else {
+      // 模板无信封（官方明文格式）→ 保持与模板一致的明文；persistTokens 同样会按明文模板跳过
+      newAuth.accessToken = access;
+      if (refresh) newAuth.refreshToken = refresh;
+    }
+  } catch (e) {
+    // 取钥失败（客户端未运行等）：宁可不封装也不伪造假信封，明确告警留给下次刷新重封装
+    log('oauth', `令牌封装失败（${e.message}），本次以模板一致格式写入备份`);
+    newAuth.accessToken = access;
+    if (refresh) newAuth.refreshToken = refresh;
+  }
   const envelope = Object.assign({}, template, {
     account: newAccount, auth: newAuth,
     accounts: [newAccount], allAccounts: [newAccount],
   });
 
+  // 先判定「已有账号凭据更新 vs 全新账号」（saveExternalAccount 会建 meta，之后读就恒为 existed）
+  const existed = !!((readJson(path.join(DATA_DIR, 'meta.json'), {}) || {}).accounts || {})[uid];
   // 只写备份（保存到池），不动当前登录文件
   const saved = pool.saveExternalAccount(uid, nickname, Buffer.from(JSON.stringify(envelope, null, 2), 'utf8'));
   // 令牌域切换：新令牌入池后让积分/健康缓存失效（下次巡检按新令牌重探）
   health.invalidate(uid);
-  // 识别「已有账号凭据更新」（如失效账号重新授权）vs 全新账号
-  const existed = !!((readJson(path.join(DATA_DIR, 'meta.json'), {}) || {}).accounts || {})[uid];
   st.account = { uid, nickname, uin: newAccount.uin || '', existed };
   states.delete(loginId);
   log('oauth', `登录成功 uid=${String(uid).slice(0, 8)}… nickname=${nickname} backup=${saved ? 'ok' : 'fail'} existed=${existed}`);

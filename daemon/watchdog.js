@@ -39,8 +39,22 @@ function acquire() {
     if (old && old !== process.pid && alive(old)) return { ok: false, pid: old };
   } catch (_) {}
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  fs.writeFileSync(PID_FILE, String(process.pid) + '\n', { mode: 0o600 });
-  return { ok: true };
+  try {
+    // O_EXCL 创建：并发启动只有一方真正持有（读-判-写存在 TOCTOU，两个 watchdog 可能都"赢"）
+    const fd = fs.openSync(PID_FILE, 'wx');
+    fs.writeSync(fd, String(process.pid) + '\n');
+    fs.closeSync(fd);
+    try { fs.chmodSync(PID_FILE, 0o600); } catch (_) {}
+    return { ok: true };
+  } catch (e) {
+    if (e.code === 'EEXIST') {
+      const old = Number(fs.readFileSync(PID_FILE, 'utf8').trim());
+      if (old && old !== process.pid && alive(old)) return { ok: false, pid: old };
+      fs.writeFileSync(PID_FILE, String(process.pid) + '\n', { mode: 0o600 }); // 陈旧文件覆盖
+      return { ok: true };
+    }
+    throw e;
+  }
 }
 
 let child = null;
@@ -116,7 +130,15 @@ function shutdown(why) {
   if (!child) return finish();
   try { child.kill('SIGTERM'); } catch (_) {}
   const t = setTimeout(() => { try { child && child.kill('SIGKILL'); } catch (_) {} finish(); }, 5000);
-  child.once('exit', () => { clearTimeout(t); finish(); });
+  if (child.adopted) {
+    // 领养的伪 child 没有 exit 事件：轮询存活，daemon 退出即提前收尾（不再固定等满 5s 后 SIGKILL）
+    const poll = setInterval(() => {
+      if (!alive(child.pid)) { clearInterval(poll); clearTimeout(t); finish(); }
+    }, 250);
+    setTimeout(() => { clearInterval(poll); }, 5200).unref?.();
+  } else {
+    child.once('exit', () => { clearTimeout(t); finish(); });
+  }
 }
 
 const lock = acquire();

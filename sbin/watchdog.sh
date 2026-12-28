@@ -4,35 +4,63 @@
 #   sbin/watchdog.sh start     # 后台启动 watchdog（日志: <DATA_DIR>/watchdog.log）
 #   sbin/watchdog.sh stop      # 优雅停止（touch watchdog.stop，连同 daemon 一起退出）
 #   sbin/watchdog.sh status    # 查看状态
+# PROFILE=ai 对应 WorkBuddy AI 实例（数据目录/端口与 dev.sh 一致）；WD_DATA_DIR 已设置时优先生效
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
-DATA_DIR="${WD_DATA_DIR:-$HOME/Library/Application Support/WorkDaddy}"
+PROFILE="${PROFILE:-cn}"
+if [ -z "${WD_DATA_DIR:-}" ]; then
+  if [ "$PROFILE" = "ai" ]; then
+    WD_DATA_DIR="$HOME/Library/Application Support/WorkDaddy-AI-lite"
+    export WBSWITCH_PORT=47836 WBSWITCH_CDP_PORT=9225
+    export WD_AUTH_FILE="$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info"
+  else
+    WD_DATA_DIR="$HOME/Library/Application Support/WorkDaddy"
+  fi
+fi
+export WD_DATA_DIR
+DATA_DIR="$WD_DATA_DIR"
 PID_FILE="$DATA_DIR/watchdog.pid"
 STOP_FILE="$DATA_DIR/watchdog.stop"
 
+wd_pid() { cat "$PID_FILE" 2>/dev/null || true; }
+wd_alive() { [ -f "$PID_FILE" ] && kill -0 "$(wd_pid)" 2>/dev/null; }
+
 case "${1:-status}" in
   start)
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-      echo "watchdog 已在运行（pid $(cat "$PID_FILE")）"; exit 0
+    if wd_alive; then
+      echo "watchdog 已在运行（pid $(wd_pid)）"; exit 0
     fi
     nohup node "$DIR/daemon/watchdog.js" >/dev/null 2>&1 &
-    echo "✓ watchdog 已启动（pid $!）"
+    sleep 1
+    # 单例竞争可能让刚拉起的 watchdog 立即退出：确认存活的 pid 再报成功
+    if wd_alive; then
+      echo "✓ watchdog 已启动（pid $(wd_pid)）"
+    else
+      echo "✗ watchdog 启动失败（单例竞争或立即退出；日志: $DATA_DIR/watchdog.log）"
+      exit 1
+    fi
     ;;
   stop)
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
+    if wd_alive; then
       touch "$STOP_FILE"
+      ok=0
       for _ in 1 2 3 4 5 6 7 8 9 10; do
-        kill -0 "$(cat "$PID_FILE" 2>/dev/null)" 2>/dev/null || break
+        kill -0 "$(wd_pid)" 2>/dev/null || { ok=1; break; }
         sleep 0.5
       done
-      echo "✓ watchdog 已停止"
+      if [ "$ok" = "1" ]; then
+        echo "✓ watchdog 已停止"
+      else
+        echo "✗ watchdog 停止超时（仍在运行，可检查 $STOP_FILE 或手动 kill $(wd_pid)）"
+        exit 1
+      fi
     else
       echo "watchdog 未在运行"
     fi
     ;;
   status)
-    if [ -f "$PID_FILE" ] && kill -0 "$(cat "$PID_FILE")" 2>/dev/null; then
-      echo "watchdog 运行中（pid $(cat "$PID_FILE")）"
+    if wd_alive; then
+      echo "watchdog 运行中（pid $(wd_pid)）"
     else
       echo "watchdog 未运行"
     fi

@@ -42,24 +42,29 @@ function resolveAcpEndpoint(link, host) {
 }
 
 // 读取今日活跃状态（成长中心活跃地图 heatmap）
+// 返回语义：active === true/false 为可信结论；active === null 表示响应结构不可解析（不能当成「未活跃」，
+// 否则每个调度拍都会发起真实激活调用）。列表结构可解析但今天无记录 = 确实未活跃（false）。
 async function fetchTodayActive(uid) {
   const r = await adapter.officialJson({ uid, endpoint: 'heatmap' });
   if (!r.ok) return { ok: false, error: r.error, active: null };
   const data = r.data;
   const today = todayStr();
   let active = null;
+  let known = false;
   if (data && typeof data === 'object') {
-    if (typeof data.is_active === 'boolean' && (!data.date || String(data.date).slice(0, 10) === today)) active = data.is_active;
-    if (active === null) {
-      const list = Array.isArray(data) ? data : (data.days || data.heatmap || data.records || data.list || data.items || []);
+    if (typeof data.is_active === 'boolean' && (!data.date || String(data.date).slice(0, 10) === today)) { active = data.is_active; known = true; }
+    if (!known) {
+      const list = Array.isArray(data) ? data : (data.days || data.heatmap || data.records || data.list || data.items || null);
       if (Array.isArray(list)) {
+        known = true;
         const hit = list.find((x) => x && String(x.date || x.day || '').slice(0, 10) === today);
         if (hit) active = hit.is_active === true || hit.active === true || Number(hit.score || hit.count || 0) > 0;
         else if (typeof data.today === 'object' && data.today) active = data.today.is_active === true || data.today.active === true || Number(data.today.score || 0) > 0;
+        else active = false;
       }
     }
   }
-  return { ok: true, active: active === true };
+  return { ok: true, active: known ? active === true : null };
 }
 
 // 发起一次云端会话激活（消耗 1 次模型调用）
@@ -180,8 +185,8 @@ async function runOnce(uids, { force = false, model } = {}) {
     const entry = await withUidLock(uid, async () => {
       const a = await fetchTodayActive(uid);
       const e = { uid, activeBefore: a.active, activated: false, activeAfter: a.active };
-      if (a.active === true) { e.skipped = '今日已活跃'; }
-      else if (a.active === false || force) {
+      if (a.active === true && !force) { e.skipped = '今日已活跃'; } // force:true 才允许对已活跃账号强制重激活（与文档语义一致）
+      else if (a.active === false || (force && a.active !== null)) {
         const r = await activate(uid, { model });
         e.activated = !!r.ok;
         if (!r.ok) e.error = r.error;

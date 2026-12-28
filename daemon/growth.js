@@ -9,7 +9,11 @@ const keyring = require('./keyring.js');
 
 const TTL_MS = 5 * 60 * 1000;
 const cache = new Map(); // uid → { streak, tasks, at }
-
+function cacheSet(uid, val) { // 写入时顺手清掉其它账号的过期项，缓存不随账号数无限累积
+  const now = Date.now();
+  for (const [k, v] of cache) if (now - v.at >= TTL_MS) cache.delete(k);
+  cache.set(uid, val);
+}
 function peek(uid) { const c = cache.get(uid); return c && Date.now() - c.at < TTL_MS ? c : null; }
 function num(v) { return typeof v === 'number' && Number.isFinite(v) ? v : null; }
 function uuid() { return crypto.randomUUID(); }
@@ -86,7 +90,8 @@ async function fetchGrowth(uid, { refresh = false } = {}) {
   out.streak = st.ok ? (parseStreak(st.data) || { error: '响应缺连续字段' }) : { error: st.error };
   const tk = await getData(uid, 'tasks');
   out.tasks = tk.ok ? (parseTasks(tk.data) || { error: '响应缺任务列表' }) : { error: tk.error };
-  if (!out.streak.error || !out.tasks.error) cache.set(uid, { ...out, at: Date.now() });
+  // 半边失败不缓存：否则接下来 5 分钟每次 peek 都把错误半边当最新数据返回
+  if (!out.streak.error && !out.tasks.error) cacheSet(uid, { ...out, at: Date.now() });
   return { ...out, cached: false };
 }
 
@@ -129,7 +134,8 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
   if (!token) return { uid, ok: false, error: '无可用令牌' };
   const out = { uid, accepted: 0, claimed: 0, verifiedClaims: 0, redeemed: 0, verifiedRedeems: 0, travel: 0, travelDeparted: 0, blindBox: 0, drawn: 0, errors: [] };
   // 官方业务性拒绝（连续登录不足、本月已兑换等）属正常状态，不计入错误；只记录令牌失效/网络等真实故障
-  const BENIGN = /连续登录天数不足|本月已兑换|已兑换|次数不足|已领取|已过期|未达到|条件不足|不在活动期|暂无(?![^]*令牌)/i;
+  // 官方对部分接口返回英文文案（travel: not arrived yet / already traveling / no unclaimed travel、抽奖/旅行: daily limit reached 等），同属业务性拒绝
+  const BENIGN = /连续登录天数不足|本月已兑换|已兑换|次数不足|已领取|已过期|未达到|条件不足|不在活动期|暂无(?![^]*令牌)|无可领取|没有可领|暂无奖励|not arrived yet|already traveling|no unclaimed travel|limit reached|already claimed|already accepted|already redeemed|not eligible/i;
   const addErr = (where, e) => {
     const msg = (e && (e.error || e.message)) || String(e);
     if (BENIGN.test(String(msg))) { out.skipped = (out.skipped || 0) + 1; return; }
@@ -180,11 +186,11 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
     const rewardReady = d.can_claim === true || d.claimable === true || d.has_reward === true || (d.travel && d.travel.can_claim === true);
     if (rewardReady || !traveling) {
       const rc = await postData(uid, 'travelClaim', {});
-      if (rc.ok) out.travel++;
+      if (rc.ok) out.travel++; else addErr('旅行领奖', rc);
     }
     if (!traveling) {
       const dep = await departTravel(uid);
-      if (dep.ok) out.travelDeparted++;
+      if (dep.ok) out.travelDeparted++; else addErr('旅行派出', dep);
     }
   } catch (e) { addErr('旅行', e); }
 

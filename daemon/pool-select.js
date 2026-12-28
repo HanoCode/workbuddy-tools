@@ -80,7 +80,7 @@ function rank(accounts, opts = {}) {
     if (stickyBonus) r.push('sticky 常驻');
     out.push({ uid: a.uid, nickname: a.nickname, score: Math.round(score * 100) / 100, excluded: false, reasons: r, credits: c.credits, unlimited: c.unlimited, soonExpiring: soon });
   }
-  out.sort((x, y) => (y.excluded - x.excluded) || (y.score - x.score));
+  out.sort((x, y) => (x.excluded - y.excluded) || (y.score - x.score)); // 可用账号排前（原写法把排除账号排在了最前）
   return out;
 }
 
@@ -108,8 +108,8 @@ function pick(accounts, opts = {}) {
     st.rr = st.rr || {};
     const idx = (Number(st.rr[scope]) || 0) % pool.length;
     chosen = pool[idx];
-    st.rr[scope] = idx + 1;
-    stateSave(st);
+    // dry-run 预览不推进轮转指针：否则面板每次「预览选号」都会悄悄 skew 后续真实选择
+    if (!opts.dryRun) { st.rr[scope] = idx + 1; stateSave(st); }
   } else if (s.strategy === 'sequential_exhaust') {
     const current = opts.currentUid && pool.find((x) => x.uid === opts.currentUid);
     chosen = current || pool[0];
