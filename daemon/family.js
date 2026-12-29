@@ -2,7 +2,7 @@
 // family.js —— WorkBuddy 家族多实例管理（workbuddy-cn / codebuddy-cn / workbuddy-ai / codebuddy-ai …）。
 // 每个实例 = 独立官方客户端 + 独立 daemon（各自 API/CDP 端口与数据目录）。
 // 职责：注册表（内置 4 ID，family.json 可覆盖/扩展）、状态探测（各实例 /api/status）、
-// 实例 daemon 启停（spawn/kill pidfile）、按实例拉起客户端（NODE_ENV=development + CDP 端口）、
+// 实例 daemon 启停（spawn/kill pidfile）、按实例拉起客户端（统一走 client.restartClient）、
 // 兄弟实例 API 令牌读取（供 daemon 代理跨实例管理）。
 // 安全边界：仅回环；实例令牌只在 daemon 内存中使用，API 响应永不回传。
 const fs = require('node:fs');
@@ -134,23 +134,17 @@ async function stopInstance(entry) {
   return { ok: false, error: '停止超时（实例可能仍在收尾）' };
 }
 
-// 按实例拉起官方客户端（NODE_ENV=development + 调试端口；已有 CDP 则跳过）
+// 按实例拉起官方客户端（统一复用 client.restartClient：macOS open -a --args，Win/Linux 环境模式）
 async function openClient(entry) {
   const cdpUp = await fetch(`http://127.0.0.1:${entry.cdpPort}/json/version`, { signal: AbortSignal.timeout(800) })
     .then((r) => r.ok).catch(() => false);
   if (cdpUp) return { ok: true, already: true };
   if (!entry.appBin || !fs.existsSync(entry.appBin)) return { ok: false, error: '官方应用未安装：' + entry.appBin };
-  const child = require('node:child_process').spawn(entry.appBin, [`--remote-debugging-port=${entry.cdpPort}`], {
-    env: { ...process.env, NODE_ENV: 'development', WORKBUDDY_REMOTE_DEBUGGING_PORT: String(entry.cdpPort) },
-    detached: true, stdio: 'ignore',
-  });
-  child.unref();
-  for (let i = 0; i < 60; i++) {
-    await new Promise((r) => setTimeout(r, 500));
-    const up = await fetch(`http://127.0.0.1:${entry.cdpPort}/json/version`, { signal: AbortSignal.timeout(800) }).then((r) => r.ok).catch(() => false);
-    if (up) { log('family', `客户端已就绪 ${entry.id}（CDP ${entry.cdpPort}）`); return { ok: true, started: true }; }
-  }
-  return { ok: false, error: '客户端 CDP 30s 未就绪' };
+  try {
+    await require('./client.js').restartClient({ appBin: entry.appBin, cdpPort: entry.cdpPort, log: (m) => log('family', m) });
+    log('family', `客户端已就绪 ${entry.id}（CDP ${entry.cdpPort}）`);
+    return { ok: true, started: true };
+  } catch (e) { return { ok: false, error: e.message }; }
 }
 
 // 跨实例代理：把 rest（'api/...'）转发到目标实例（带其令牌）。禁 family/i 嵌套防递归。

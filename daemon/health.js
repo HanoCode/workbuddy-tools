@@ -81,9 +81,10 @@ function parseCredits(data) {
   return { credits: total, clientCredits: total, trialCredits: 0, creditUnlimited: unlimited, segments: segments.slice(0, 6) };
 }
 
-// 积分查询（带缓存）。失败抛错由调用方决定如何呈现。
-async function fetchCredits(uid) {
-  const cached = peekCredits(uid);
+// 积分查询（带缓存；force=true 跳过缓存强制回源，供面板刷新/打开面板使用）。
+// 失败抛错由调用方决定如何呈现。
+async function fetchCredits(uid, force = false) {
+  const cached = force ? null : peekCredits(uid);
   if (cached) return { ...cached, cached: true }; // cached = { credits, creditUnlimited, segments, at }
   const token = await keyring.validTokenForUid(uid);
   if (!token) { const e = new Error('无可用令牌'); e.code = 'no_token'; throw e; }
@@ -124,10 +125,10 @@ async function fetchCredits(uid) {
 // 单账号巡检：令牌（静默刷新链路）+ 积分。绝不抛出。
 // 返回扁平超集（多消费方约定）：{ok, status, credits(number|null), creditUnlimited,
 // segments, earliestExpiry, expired, reason, checkedAt}；credits 为 null 表示无限。
-async function checkUid(uid) {
+async function checkUid(uid, opts = {}) {
   const prev = healthCache.get(uid);
   try {
-    const c = await fetchCredits(uid);
+    const c = await fetchCredits(uid, opts.force === true);
     const earliest = (c.segments && c.segments[0] && c.segments[0].expiresAt) || null;
     const entry = {
       ok: true, status: 'ok',
@@ -160,10 +161,10 @@ async function checkUid(uid) {
   }
 }
 
-async function checkAll(uids) {
+async function checkAll(uids, opts = {}) {
   const out = [];
   for (const uid of uids) {
-    out.push(await checkUid(uid));
+    out.push(await checkUid(uid, opts));
     await new Promise((r) => setTimeout(r, 300)); // 轻微间隔，降低请求特征
   }
   return out;

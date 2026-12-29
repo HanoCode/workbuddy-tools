@@ -129,10 +129,11 @@ async function departTravel(uid) {
 function travelStatus(uid) { return getData(uid, 'travelStatus').then((r) => ({ uid, ...r })); }
 
 // ---- 奖励巡收：任务接取/领奖 → 档位兑换 → 旅行派出/领奖 → 盲盒 → 抽奖 ----
-async function sweepAccountInner(uid, { log: verbose } = {}) {
+async function sweepAccountInner(uid, { log: verbose, taskFilter } = {}) {
   const token = await keyring.validTokenForUid(uid);
   if (!token) return { uid, ok: false, error: '无可用令牌' };
-  const out = { uid, accepted: 0, claimed: 0, verifiedClaims: 0, redeemed: 0, verifiedRedeems: 0, travel: 0, travelDeparted: 0, blindBox: 0, drawn: 0, errors: [] };
+  const allow = typeof taskFilter === 'function' ? taskFilter : () => true;
+  const out = { uid, accepted: 0, claimed: 0, verifiedClaims: 0, redeemed: 0, verifiedRedeems: 0, travel: 0, travelDeparted: 0, blindBox: 0, drawn: 0, skippedByFilter: 0, errors: [] };
   // 官方业务性拒绝（连续登录不足、本月已兑换等）属正常状态，不计入错误；只记录令牌失效/网络等真实故障
   // 官方对部分接口返回英文文案（travel: not arrived yet / already traveling / no unclaimed travel、抽奖/旅行: daily limit reached 等），同属业务性拒绝
   const BENIGN = /连续登录天数不足|本月已兑换|已兑换|次数不足|已领取|已过期|未达到|条件不足|不在活动期|暂无(?![^]*令牌)|无可领取|没有可领|暂无奖励|not arrived yet|already traveling|no unclaimed travel|limit reached|already claimed|already accepted|already redeemed|not eligible/i;
@@ -150,14 +151,25 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
       const list = (t1.data && (t1.data.tasks || t1.data.list)) || (Array.isArray(t1.data) ? t1.data : []);
       const toAccept = list
         .filter((t) => !t.locked && String(t.accept_status || '') === 'not_accepted')
-        .map((t) => String(t.task_code || t.code || t.id || '')).filter((c) => /^[A-Za-z0-9_.-]{1,96}$/.test(c)).slice(0, 20);
+        .map((t) => String(t.task_code || t.code || t.id || '')).filter((c) => /^[A-Za-z0-9_.-]{1,96}$/.test(c)).filter((c) => allow(c, 'task')).slice(0, 20);
+      out.skippedByFilter += list.filter((t) => String(t.accept_status || '') === 'not_accepted').length - toAccept.length;
       if (toAccept.length) {
         const ra = await postData(uid, 'taskAccept', { task_codes: toAccept });
         if (ra.ok) out.accepted += toAccept.length; else addErr('接取', ra);
       }
       const t2 = await getData(uid, 'tasks');
       const list2 = t2.ok ? ((t2.data && (t2.data.tasks || t2.data.list)) || (Array.isArray(t2.data) ? t2.data : [])) : [];
-      const claimable = list2.filter((t) => t.has_reward === true && (t.claimed_button_style === 'green' || String(t.accept_status || '') === 'completed'));
+      // 任务快照落盘：供 doctor/todo 离线提示未覆盖/待领任务
+      if (t2.ok && Array.isArray(list2)) {
+        const codeOf = (t) => String(t.task_code || t.code || t.id || '');
+        out.taskSnapshot = {
+          total: list2.length,
+          completed: list2.filter((t) => String(t.accept_status || '') === 'completed' || String(t.accept_status || '') === 'claimed').length,
+          claimable: list2.filter((t) => allow(codeOf(t), 'task') && t.has_reward === true && (t.claimed_button_style === 'green' || String(t.accept_status || '') === 'completed')).length,
+          unclaimedCodes: list2.filter((t) => !t.locked && !t.claimed_at && String(t.accept_status || '') !== 'claimed' && allow(codeOf(t), 'task')).slice(0, 20).map(codeOf),
+        };
+      }
+      const claimable = list2.filter((t) => allow(t.task_code || t.code || '', 'task') && t.has_reward === true && (t.claimed_button_style === 'green' || String(t.accept_status || '') === 'completed'));
       for (const t of claimable.slice(0, 20)) {
         const rc = await claimTask(uid, t.task_code || t.code || '');
         if (rc.ok) { out.claimed++; if (rc.verified) out.verifiedClaims++; } else addErr('领取', rc);
@@ -168,18 +180,23 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
 
   // 2) 档位兑换
   try {
-    const st = await getData(uid, 'streak');
-    const tiers = (st.ok && st.data && st.data.redemption_status && st.data.redemption_status.tiers) || [];
-    for (const t of tiers) {
-      if (!t.tier || t.status === 'locked' || t.status === 'claimed') continue;
-      const rr = await redeemTier(uid, t.tier);
-      if (rr.ok) { out.redeemed++; if (rr.verified) out.verifiedRedeems++; } else addErr('兑换 ' + t.tier, rr);
-      await sleep(250);
+    if (!allow('redeem', 'redeem')) { out.skippedByFilter++; }
+    else {
+      const st = await getData(uid, 'streak');
+      const tiers = (st.ok && st.data && st.data.redemption_status && st.data.redemption_status.tiers) || [];
+      for (const t of tiers) {
+        if (!t.tier || t.status === 'locked' || t.status === 'claimed') continue;
+        const rr = await redeemTier(uid, t.tier);
+        if (rr.ok) { out.redeemed++; if (rr.verified) out.verifiedRedeems++; } else addErr('兑换 ' + t.tier, rr);
+        await sleep(250);
+      }
     }
   } catch (e) { addErr('档位', e); }
 
   // 3) Buddy 旅行：有可领奖励 → 领取；无进行中行程 → 派出
   try {
+    if (!allow('travel', 'travel')) { out.skippedByFilter++; }
+    else {
     const ts = await getData(uid, 'travelStatus');
     const d = ts.ok ? (ts.data || {}) : {};
     const traveling = d.traveling === true || d.in_travel === true || (d.travel && (d.travel.status === 'traveling' || d.travel.state === 'traveling')) || d.status === 'traveling';
@@ -192,16 +209,22 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
       const dep = await departTravel(uid);
       if (dep.ok) out.travelDeparted++; else addErr('旅行派出', dep);
     }
+    }
   } catch (e) { addErr('旅行', e); }
 
   // 4) 盲盒：尝试开启 1 个（无可用次数时官方拒绝，忽略）
   try {
-    const rb = await openBlindBox(uid, 1);
-    if (rb.ok) out.blindBox++;
+    if (!allow('blindbox', 'blindbox')) out.skippedByFilter++;
+    else {
+      const rb = await openBlindBox(uid, 1);
+      if (rb.ok) out.blindBox++;
+    }
   } catch (_) {}
 
   // 5) 抽奖：chances > 0 时连抽（上限 5）
   try {
+    if (!allow('lottery', 'lottery')) { out.skippedByFilter++; }
+    else {
     let n = 0;
     const sm = await getData(uid, 'lotterySummary');
     if (sm.ok) { const d = sm.data || {}; n = Number(d.chances ?? d.remaining_chances ?? (d.data && d.data.chances)) || 0; }
@@ -213,6 +236,7 @@ async function sweepAccountInner(uid, { log: verbose } = {}) {
       const rd = await postData(uid, 'lotteryDraw', { client_token: uuid() });
       if (rd.ok) out.drawn++; else { addErr('抽奖', rd); break; }
       await sleep(400);
+    }
     }
   } catch (e) { addErr('抽奖', e); }
 

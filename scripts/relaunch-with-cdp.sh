@@ -32,7 +32,18 @@ say() { printf '%s\n' "$*"; }
 
 daemon_running() { curl -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" >/dev/null 2>&1; }
 
-cdp_open() { curl -sf --max-time 1 "http://127.0.0.1:$CDP_PORT/json/version" >/dev/null 2>&1; }
+cdp_open() {
+  local body
+  body="$(curl -fsS --max-time 1 "http://127.0.0.1:$CDP_PORT/json/version" 2>/dev/null)" || return 1
+  printf '%s' "$body" | grep -qiE 'WorkBuddy|CodeBuddy'
+}
+
+# 按官方安装路径精确取 PID（受限终端下 pgrep -f / ps 看不到 Electron 主进程，
+# lsof -nP -c Electron -a -d txt 与 daemon/client.js 同口径过滤；行尾精确匹配，不误伤其他 Electron 应用）
+app_pids() {
+  lsof -nP -c Electron -a -d txt 2>/dev/null | awk -v bin="$APP_BIN" '
+    substr($0, length($0) - length(bin) + 1) == bin { print $2 }' | sort -u
+}
 
 start_daemon() {
   # 清杀占用 UI 端口的旧 daemon 实例（避免旧代码僵尸占端口、新实例 EADDRINUSE 退出）
@@ -54,27 +65,35 @@ start_daemon() {
 relaunch_client() {
   if cdp_open; then say "✓ WorkBuddy 已带调试端口运行"; return 0; fi
   say "→ 重启 WorkBuddy（带调试端口 ${CDP_PORT}）…"
-  osascript -e 'quit app "WorkBuddy"' >/dev/null 2>&1 || true
-  for i in $(seq 1 20); do pgrep -f "WorkBuddy.app/Contents/MacOS/Electron" >/dev/null 2>&1 || break; sleep 0.5; done
-  # 兜底精确杀进程（仅匹配官方安装路径，不误伤其他 Electron 应用）
-  pgrep -f "WorkBuddy.app/Contents/MacOS/Electron" >/dev/null 2>&1 && pkill -f "WorkBuddy.app/Contents/MacOS/Electron" 2>/dev/null
-  sleep 1
-  # WorkBuddy 5.14+ 启动早期会剥离 CLI 调试参数，除非应用内 dev-tools 开关打开。
-  # 官方开关：NODE_ENV=development（workbuddy-product-config isDevToolsEnabled），
-  # 打开后：剥离跳过 + 应用自行 appendSwitch(remote-debugging-port=WORKBUDDY_REMOTE_DEBUGGING_PORT)。
-  # CLI flag 一并保留（Chromium 原生解析，双保险）。
-  NODE_ENV=development WORKBUDDY_REMOTE_DEBUGGING_PORT="$CDP_PORT" \
-    nohup "$APP_BIN" "--remote-debugging-port=$CDP_PORT" >/dev/null 2>&1 &
-  for i in $(seq 1 60); do cdp_open && break; sleep 0.5; done
+  osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || true
+  for i in $(seq 1 20); do [ -z "$(app_pids)" ] && break; sleep 0.5; done
+  # 对齐原版：按官方安装路径精确 pkill -f（不按镜像名批量杀，不误伤其他 Electron 应用）
+  pkill -f "$APP_BIN" >/dev/null 2>&1 || true
+  sleep 2
+  if [ -n "$(app_pids)" ]; then pkill -9 -f "$APP_BIN" >/dev/null 2>&1 || true; sleep 2; fi
+  # 对齐原版 launcher（build-mac-dmg.sh）：LaunchServices 持有目标 app 身份，
+  # 仅传 --remote-debugging-port，不注入 NODE_ENV / WORKBUDDY_REMOTE_DEBUGGING_PORT。
+  TARGET_APP_BUNDLE="${APP_BIN%/Contents/MacOS/*}"
+  /usr/bin/open -a "$TARGET_APP_BUNDLE" --args "--remote-debugging-port=$CDP_PORT" || {
+    say "✗ open -a 启动失败：$TARGET_APP_BUNDLE"; exit 1;
+  }
+  for i in $(seq 1 120); do cdp_open && break; sleep 0.5; done
   cdp_open && say "✓ WorkBuddy 已就绪（CDP 开放）" || { say "✗ CDP 未开放，日志与排查见 README"; exit 1; }
 }
 
 wait_injected() {
   say "→ 等待面板注入…"
-  for i in $(seq 1 30); do
+  local token="" ok
+  [ -f "$DATA_DIR/.api-token" ] && token="$(cat "$DATA_DIR/.api-token")"
+  for i in $(seq 1 45); do
     # 取首个 injected 字段（原贪婪 sed 会命中 JSON 里最后一次出现，多实例状态时可能取错）
     ok=$(curl -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" | grep -o '"injected":[a-z]*' | head -1 | cut -d: -f2)
     [ "$ok" = "true" ] && { say "✓ 面板已注入 ${APP_NAME}（右下角蓝色机器人按钮）"; return 0; }
+    # 对齐原版 launcher：CDP 就绪后主动触发一次手动注入，避免并发竞态漏挂
+    if [ -n "$token" ] && { [ "$i" -eq 3 ] || [ "$i" -eq 12 ]; }; then
+      curl -sf --max-time 3 -X POST -H "x-workdaddy-token: $token" -H 'Content-Type: application/json' \
+        -d '{}' "http://127.0.0.1:$UI_PORT/api/inject" >/dev/null 2>&1 || true
+    fi
     sleep 1
   done
   say "… 尚未确认注入。查看 http://127.0.0.1:$UI_PORT/console 与 $LOG"

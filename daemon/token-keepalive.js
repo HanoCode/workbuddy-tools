@@ -37,7 +37,18 @@ async function ensureUidInner(uid, { thresholdMs, force = false, minIntervalMs =
     return { uid, action: 'auth-failed', expiresAt: rec.expiresAt || null, error: '令牌已失效（需重新登录）' };
   }
   const exp = status.expiresAt;
-  const need = force || !exp || exp - now < th || exp <= now;
+  // 服务端限流等待截止：该账号仍有未到期的 6000/6004 台账时，截止前不提交刷新（跨进程共享）
+  if (!force) {
+    try {
+      const rl = require('./ratelimit.js').list({ uid, activeOnly: true });
+      const resetAt = Math.max(0, ...(rl.items || []).filter((r) => r.resetAt && r.resetAt > now).map((r) => r.resetAt));
+      if (resetAt > now) return { uid, action: 'rate-limited', resetAt, expiresAt: rec.expiresAt || exp || null };
+    } catch (_) {}
+  }
+  // 自适应续期窗口：窗口起点 = exp - min(阈值, (exp - 上次成功刷新)/5)，避免刚刷新后又被固定阈值提前拉起
+  const span = exp && rec.lastRefreshAt && exp > rec.lastRefreshAt ? Math.floor((exp - rec.lastRefreshAt) / 5) : Infinity;
+  const effectiveMs = Math.min(th, Math.max(30 * 60 * 1000, span));
+  const need = force || !exp || exp - now < effectiveMs || exp <= now;
   if (!need) {
     st.accounts = st.accounts || {};
     st.accounts[uid] = { ...rec, uid, expiresAt: exp, lastCheckAt: now, lastOkAt: rec.lastOkAt || now, ok: true, authFailed: false, error: null };
@@ -82,6 +93,7 @@ async function runOnce({ thresholdHours = DEFAULT_THRESHOLD_HOURS, force = false
     refreshed: results.filter((r) => r.action === 'refreshed').length,
     fresh: results.filter((r) => r.action === 'fresh').length,
     authFailed: results.filter((r) => r.action === 'auth-failed').length,
+    rateLimited: results.filter((r) => r.action === 'rate-limited').length,
     failed: results.filter((r) => r.action === 'failed' || r.action === 'no-token').length,
   };
   stateSave(st);
@@ -101,7 +113,7 @@ function status() {
       nickname: a.nickname,
       expiresAt,
       remainingHours: expiresAt ? Math.round((expiresAt - Date.now()) / 36000) / 100 : null,
-      ok: rec.ok !== false,
+      ok: !!live && rec.ok !== false, // 无备份凭据或未通过刷新检查的账号不显示 ok
       error: rec.error || null,
       lastRefreshAt: rec.lastRefreshAt || null,
       lastCheckAt: rec.lastCheckAt || null,
@@ -126,6 +138,7 @@ function pruneState({ days = 30 } = {}) {
 function authFailedCached(uid) {
   const st = stateRead();
   const rec = st.accounts && st.accounts[String(uid || '')];
-  return !!(rec && rec.authFailed === true);
+  // 凭据文件变化（重新登录）后失效粘连自动解除
+  return !!(rec && rec.authFailed === true && (!rec.authFailedSig || rec.authFailedSig === keyring.authFileSig(uid)));
 }
 module.exports = { runOnce, ensureUid, status, pruneState, authFailedCached, DEFAULT_THRESHOLD_HOURS };

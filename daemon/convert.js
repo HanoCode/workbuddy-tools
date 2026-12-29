@@ -86,7 +86,7 @@ function convertAndStore(uid, nickname) {
 }
 
 // 转换并直接写入应用级存储：同时写 dev 与非 dev 两个变体
-// （客户端可能以任一模式启动：本工具固定以 NODE_ENV=development 拉起 → 读写 -dev；非 dev 同步保留）。
+// （客户端可能以任一模式启动：调试模式读写 -dev、普通模式读写非 dev，两个变体均需可用）。
 function convertAndApply(uid, nickname) {
   const r = convertAndStore(uid, nickname);
   if (!r.ok) return r;

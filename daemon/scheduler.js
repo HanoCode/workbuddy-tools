@@ -1,6 +1,6 @@
 'use strict';
 // scheduler.js —— 自动签到调度器（daemon 常驻，D0 数据面）：
-// 启动后 20s 跑首轮，之后每 15 分钟一拍；只对「启用且今天未签成功」的账号调 checkin，
+// 启动后 5s 跑首轮，之后每 15 分钟一拍；只对「启用且今天未签成功」的账号调 checkin，
 // sticky 账号优先（调度语义与 pool meta 一致）。状态落 scheduler-state.json 供面板/控制台展示。
 // 开关存 config.json（autoCheckin，默认开）。
 const path = require('node:path');
@@ -8,6 +8,7 @@ const { DATA_DIR, atomicWrite, readJson, log } = require('./core.js');
 const pool = require('./pool.js');
 const checkin = require('./checkin.js');
 const health = require('./health.js');
+const tokenKeepalive = require('./token-keepalive.js');
 const growth = require('./growth.js');
 const sleep = require('./sleep.js');
 const license = require('./license.js');
@@ -15,17 +16,18 @@ const license = require('./license.js');
 const CONFIG_FILE = path.join(DATA_DIR, 'config.json');
 const STATE_FILE = path.join(DATA_DIR, 'scheduler-state.json');
 const TICK_MS = 15 * 60 * 1000;
-const BOOT_DELAY_MS = 20 * 1000;
+const BOOT_DELAY_MS = 5 * 1000;
 
-function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, autoRewardsSweep: true, autoTokenRefresh: true, tokenRefreshHours: 12, autoKeepalive: false, repairDirs: false, autoGrowthPlus: true, autoNightOwl: false, campaignCodes: [], autoVendorKeepalive: false, ...readJson(CONFIG_FILE, {}) }; }
+function loadConfig() { return { autoCheckin: true, keepLimit: 50, checkinAfter: '00:00', tickMinutes: 15, autoSwitch: false, autoSwitchCooldownSec: 300, autoRewardsSweep: true, autoTokenRefresh: true, tokenRefreshHours: 12, autoKeepalive: false, repairDirs: false, autoGrowthPlus: true, autoNightOwl: false, campaignCodes: [], autoVendorKeepalive: false, roundBudgetSec: 480, allowTasks: [], skipTasks: [], ...readJson(CONFIG_FILE, {}) }; }
 // 数组型配置统一校验：非字符串数组一律丢弃（保留旧值），避免手改 config.json / 错误 patch 静默清空
 function normStrArray(v) { return Array.isArray(v) && v.every((x) => typeof x === 'string') ? v.map(String) : null; }
 function saveConfig(patch) {
   patch = patch || {};
   if (patch.tickMinutes != null) { const t = Math.round(Number(patch.tickMinutes)); if (t >= 3 && t <= 120) patch.tickMinutes = t; else delete patch.tickMinutes; }
   if (patch.keepLimit != null) { const k = Math.round(Number(patch.keepLimit)); if (k >= 1 && k <= 500) patch.keepLimit = k; else delete patch.keepLimit; }
+  if (patch.roundBudgetSec != null) { const b = Math.round(Number(patch.roundBudgetSec)); if (b >= 30 && b <= 3600) patch.roundBudgetSec = b; else delete patch.roundBudgetSec; }
   if (patch.checkinAfter != null) { const s = String(patch.checkinAfter); if (/^(\d{1,2}):(\d{2})$/.test(s) && Number(s.split(':')[0]) <= 23 && Number(s.split(':')[1]) <= 59) patch.checkinAfter = s; else delete patch.checkinAfter; }
-  for (const k of ['scheduleTimes', 'scheduleJitterMin', 'campaignCodes']) {
+  for (const k of ['scheduleTimes', 'scheduleJitterMin', 'campaignCodes', 'allowTasks', 'skipTasks']) {
     if (patch[k] != null) { const arr = normStrArray(patch[k]); if (arr) patch[k] = arr; else delete patch[k]; }
   }
   const next = { ...loadConfig(), ...patch };
@@ -59,6 +61,17 @@ async function runOnce(trigger = 'tick') {
   const pro = trigger === 'manual' || trigger === 'activation' || license.isPro();
   try {
     const cfg = loadConfig();
+    // 单轮时间预算：超预算的账号标 DEFERRED（不计失败，留下一轮），避免账号多时某一拍拖到下一拍
+    const budgetMs = Math.max(30, Math.min(3600, Number(cfg.roundBudgetSec) || 480)) * 1000;
+    const budgetLeft = () => Date.now() - startedAt < budgetMs;
+    const deferred = [];
+    const deferredKeys = new Set();
+    const deferAccount = (a, stage) => {
+      const k = `${a.uid}:${stage}`;
+      if (deferredKeys.has(k)) return;
+      deferredKeys.add(k);
+      deferred.push({ uid: a.uid, nickname: a.nickname, stage, deferred: true, reason: '本轮预算耗尽，留待下一轮' });
+    };
     // 签到门控（autoCheckin 开关 + checkinAfter 时间窗）：约束签到阶段本身，boot/tick 一视同仁；
     // manual（面板「立即执行」）视为用户显式动作，不受两者约束。巡收/补缺等由各自开关独立决定。
     const gate = (function checkinGate() {
@@ -98,6 +111,7 @@ async function runOnce(trigger = 'tick') {
     if (gate.ok) {
       const results = [];
       for (const a of accounts) {
+        if (!budgetLeft()) { deferAccount(a, 'checkin'); results.push({ uid: a.uid, ok: true, deferred: true, reason: '本轮预算耗尽' }); continue; }
         results.push(await checkin.checkinUid(a.uid));
         await new Promise((r) => setTimeout(r, 400));
       }
@@ -105,9 +119,11 @@ async function runOnce(trigger = 'tick') {
         lastRun: startedAt,
         trigger,
         total: results.length,
-        success: results.filter((r) => r.ok && !r.skipped).length,
+        success: results.filter((r) => r.ok && !r.skipped && !r.deferred).length,
         skippedAlready: results.filter((r) => r.ok && r.skipped).length,
-        failed: results.filter((r) => !r.ok).length,
+        pending: results.filter((r) => r.pending).length,
+        failed: results.filter((r) => !r.ok && !r.pending).length,
+        deferred: deferred.length,
         results,
       };
       stateSave(round);
@@ -122,16 +138,34 @@ async function runOnce(trigger = 'tick') {
     }
     // 同拍积分巡检：填充 5 分钟共享缓存（面板/控制台的积分展示依赖），失败不阻断
     await health.checkAll(accounts.map((a) => a.uid)).catch(() => {});
+    // 积分收支总账（复用上面缓存，零额外请求；只记余额差，不归因）
+    if (pro) {
+      try { await require('./credit-ledger.js').record(accounts.map((a) => a.uid), { reason: trigger }); }
+      catch (e) { log('ledger', `总账记录异常: ${e.message}`); }
+    }
+    // 官方只读端点指纹哨兵（低频 6h，结构变化/端点失效落状态，不推送）
+    if (pro) {
+      try {
+        const watch = require('./upstream-watch.js');
+        const ws = watch.status();
+        if (ws.due) {
+          const wr = await watch.probe();
+          const stw = stateRead(); stw.lastWatchAt = wr.at || Date.now(); stw.lastWatchSummary = { checked: wr.checked, changed: wr.changed, failing: wr.failing, rateLimited: !!wr.rateLimited }; stateSave(stw);
+        }
+      } catch (e) { log('watch', `端点哨兵异常: ${e.message}`); }
+    }
     // 奖励巡收（默认开）：自动接取/领取/兑换/旅行/抽奖，全走官方任务体系自身动作
     if (pro && cfg.autoRewardsSweep) {
       const sweepOut = [];
       let sweepSkipped = 0;
+      const taskFilter = require('./task-filter.js');
       for (const a of accounts) {
+        if (!budgetLeft()) { deferAccount(a, 'sweep'); sweepOut.push({ uid: a.uid, ok: true, deferred: true, reason: '本轮预算耗尽' }); continue; }
         // 令牌失效账号前置跳过（health 缓存 + token-keepalive 粘连态双来源）：跑了也是每任务一轮 401 空跑
         const h = health.peekHealth(a.uid);
         const authDead = (h && h.status === 'auth_failed') || tokenKeepalive.authFailedCached(a.uid);
         if (authDead) { sweepSkipped++; sweepOut.push({ uid: a.uid, ok: true, skipped: true, error: '已跳过：令牌失效（请在账号页重新登录）' }); continue; } // ok:true=有意跳过不计入异常
-        try { sweepOut.push(await growth.sweepAccount(a.uid)); }
+        try { sweepOut.push(await growth.sweepAccount(a.uid, { taskFilter: taskFilter.build({ account: a, cfg }) })); }
         catch (e) { sweepOut.push({ uid: a.uid, ok: false, error: e.message, errors: [e.message] }); }
         await new Promise((r) => setTimeout(r, 300));
       }
@@ -144,7 +178,14 @@ async function runOnce(trigger = 'tick') {
         errors: r.errors && r.errors.length ? r.errors : (r.error ? [r.error] : []),
       }));
       const bad = detail.filter((d) => !d.ok || d.errors.length);
-      const st3 = stateRead(); st3.lastSweepAt = Date.now(); st3.lastSweep = tot; st3.lastSweepDetail = detail; stateSave(st3);
+      const st3 = stateRead(); st3.lastSweepAt = Date.now(); st3.lastSweep = tot; st3.lastSweepDetail = detail;
+      // 任务快照落盘（供 doctor/todo 离线检测未覆盖/待领任务）
+      st3.lastTaskSnapshot = st3.lastTaskSnapshot || {};
+      for (const r of sweepOut) {
+        if (r.taskSnapshot) st3.lastTaskSnapshot[r.uid] = { ...r.taskSnapshot, at: Date.now() };
+        else if (r.skipped || r.deferred) delete st3.lastTaskSnapshot[r.uid];
+      }
+      stateSave(st3);
       if (tot.claimed + tot.redeemed + tot.accepted + tot.travel + tot.drawn > 0) log('scheduler', `奖励巡收：接取 ${tot.accepted} · 领取 ${tot.claimed} · 兑换 ${tot.redeemed} · 旅行 ${tot.travel} · 抽奖 ${tot.drawn}`);
       if (sweepSkipped) log('scheduler', `奖励巡收跳过 ${sweepSkipped} 个令牌失效账号（重新登录后自动恢复）`);
       if (bad.length) log('scheduler', `奖励巡收异常（${bad.length}/${detail.length} 账号）：` + bad.slice(0, 3).map((d) => `${String(d.uid).slice(0, 8)}… ${d.errors.join(' | ').slice(0, 120)}`).join('；'));
@@ -155,9 +196,10 @@ async function runOnce(trigger = 'tick') {
       const details = [];
       let gpSkipped = 0;
       for (const a of accounts) {
+        if (!budgetLeft()) { deferAccount(a, 'growthPlus'); continue; }
         const h = health.peekHealth(a.uid);
         if ((h && h.status === 'auth_failed') || tokenKeepalive.authFailedCached(a.uid)) { gpSkipped++; continue; } // 令牌失效：补缺也跳过
-        try { details.push(await gp.sweepAll(a.uid, { campaignCodes: cfg.campaignCodes || [] })); }
+        try { details.push(await gp.sweepAll(a.uid, { campaignCodes: cfg.campaignCodes || [], taskFilter: require('./task-filter.js').build({ account: a, cfg }) })); }
         catch (e) { details.push({ uid: a.uid, ok: false, error: e.message }); }
         await new Promise((r) => setTimeout(r, 250));
       }
@@ -174,14 +216,15 @@ async function runOnce(trigger = 'tick') {
       stateSave(stg);
     }
     // 夜猫子窗口（默认关，消耗真实对话）：北京时间 23:00–08:00，每号每日一次
-    if (pro && cfg.autoNightOwl === true && require('./growth-plus.js').inNightOwlWindow()) {
+    if (pro && cfg.autoNightOwl === true && budgetLeft() && require('./growth-plus.js').inNightOwlWindow()) {
       for (const a of accounts) {
+        if (!budgetLeft()) { deferAccount(a, 'nightOwl'); break; }
         try { await require('./growth-plus.js').nightOwl(a.uid); } catch (_) {}
         await new Promise((r) => setTimeout(r, 400));
       }
     }
     // 活跃保活（默认关，消耗一次模型调用）：云端会话激活刷当日活跃
-    if (pro && cfg.autoKeepalive) {
+    if (pro && cfg.autoKeepalive && budgetLeft()) {
       try {
         const ka = await require('./growth-keepalive.js').runOnce(accounts.map((a) => a.uid), {});
         const st4 = stateRead(); st4.lastKeepalive = { at: Date.now(), active: (ka.results || []).filter((r) => r.activeAfter === true).length, total: (ka.results || []).length };
@@ -205,9 +248,13 @@ async function runOnce(trigger = 'tick') {
         if (Object.values(cleaned).some((n) => n > 0)) log('scheduler', `状态清理：限流 ${cleaned.ratelimit} · 活跃 ${cleaned.keepalive} · 令牌 ${cleaned.tokenKeepalive} · 会话维护 ${cleaned.sessionMaint} · 用量 ${cleaned.usage} · 同步备份 ${cleaned.sessionSyncBak}`);
       }
     } catch (e) { log('scheduler', `状态清理异常: ${e.message}`); }
+    if (deferred.length) {
+      const st5 = stateRead(); st5.lastDeferred = { at: Date.now(), count: deferred.length, accounts: deferred.map((d) => ({ uid: d.uid, stage: d.stage })) }; stateSave(st5);
+      log('scheduler', `本轮预算耗尽：${deferred.length} 个账号顺延至下一轮`);
+    }
     // 健康联动自动切号（默认关）：当前账号失格（令牌失效/积分耗尽）且非 sticky → 切到最优健康账号
     if (pro && cfg.autoSwitch && autoSwitchFn) evaluateAutoSwitch(accounts).catch((e) => log('autoswitch', `评估异常: ${e.message}`));
-    return { ok: true, ...round };
+    return { ok: true, ...round, deferredCount: deferred.length };
   } finally {
     running = false;
     sleep.endTask();
@@ -320,6 +367,10 @@ function status() {
     checkinAfter: cfg.checkinAfter,
     keepLimit: cfg.keepLimit,
     tickMinutes: Number(cfg.tickMinutes) || 15,
+    roundBudgetSec: Number(cfg.roundBudgetSec) || 480,
+    allowTasks: cfg.allowTasks || [],
+    skipTasks: cfg.skipTasks || [],
+    lastDeferred: last.lastDeferred || null,
     running,
     lastRun: last.lastRun || null,
     lastTrigger: last.trigger || null,

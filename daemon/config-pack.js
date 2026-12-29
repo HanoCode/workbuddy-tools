@@ -12,8 +12,8 @@ const models = require('./models.js');
 
 const FORMAT = 'workbuddy-tools-config';
 const VERSION = 1;
-const SETTINGS_WHITELIST = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs', 'selectStrategy', 'creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin', 'scheduleTimes', 'excludeUids'];
-const META_WHITELIST = ['note', 'sticky', 'disabled', 'group'];
+const SETTINGS_WHITELIST = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs', 'selectStrategy', 'creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin', 'scheduleTimes', 'excludeUids', 'roundBudgetSec', 'allowTasks', 'skipTasks'];
+const META_WHITELIST = ['note', 'sticky', 'disabled', 'group', 'skipTasks'];
 
 function exportPack() {
   const cfg = scheduler.loadConfig();

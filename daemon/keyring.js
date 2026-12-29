@@ -84,6 +84,15 @@ function isEnvelope(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v) && v.$wbEncrypted === 1 && typeof v.envelope === 'string';
 }
 
+// 只解密单个 $wbEncrypted 信封（如 account.nickname），不触碰令牌字段；失败返回 null
+function decryptEnvelope(v) {
+  if (!isEnvelope(v)) return null;
+  try {
+    const env = JSON.parse(Buffer.from(v.envelope, 'base64').toString('utf8'));
+    return openEnvelope(env, staticKey());
+  } catch (_) { return null; }
+}
+
 // 原地解密 JSON 全部 $wbEncrypted 字段；失败字段保留原值
 function decryptAuthJson(json) {
   if (!json || typeof json !== 'object') return json;
@@ -105,9 +114,17 @@ function decryptAuthJson(json) {
   return json;
 }
 
+// 凭据文件选择：5.14+ 官方 UI 登录真源在应用级存储（appauth/），
+// 扩展层备份（accounts/）可能是旧令牌域或根本不存在；优先应用级，回退扩展层。
+function credentialFile(uid) {
+  const pool = require('./pool.js');
+  const app = path.join(pool.APPAUTH_DIR, `${uid}.info`);
+  return fs.existsSync(app) ? app : path.join(pool.ACCOUNTS_DIR, `${uid}.info`);
+}
+
 // 读取某账号的解密凭据（accessToken/refreshToken/expiresAt…），只在内存使用
 function credentialsForUid(uid) {
-  const file = path.join(require('./pool.js').ACCOUNTS_DIR, `${uid}.info`);
+  const file = credentialFile(uid);
   let raw; try { raw = fs.readFileSync(file, 'utf8'); } catch (_) { return null; }
   let json; try { json = JSON.parse(raw); } catch (_) { return null; }
   const auth = json.auth || {};
@@ -120,26 +137,42 @@ function credentialsForUid(uid) {
   };
   if (isEnvelope(auth.accessToken)) {
     const d = decryptAuthJson({ accessToken: auth.accessToken, refreshToken: auth.refreshToken });
-    out.accessToken = d.accessToken; out.refreshToken = d.refreshToken;
+    // 解密失败时 decryptAuthJson 保留信封对象：必须判类型，否则下游 Bearer 会拼出 [object Object]
+    out.accessToken = typeof d.accessToken === 'string' ? d.accessToken : null;
+    out.refreshToken = typeof d.refreshToken === 'string' ? d.refreshToken : null;
   } else if (isEnvelope(auth.refreshToken)) {
     // accessToken 已是明文（旧格式/官方回写）而 refreshToken 仍是信封：单独解密，避免误报「无 refresh token」
-    try { out.refreshToken = decryptAuthJson({ refreshToken: auth.refreshToken }).refreshToken || out.refreshToken; } catch (_) {}
+    const d = decryptAuthJson({ refreshToken: auth.refreshToken });
+    if (typeof d.refreshToken === 'string') out.refreshToken = d.refreshToken;
   }
   return out.accessToken ? out : null;
 }
 
 // 令牌过期时静默刷新（成功只更新内存缓存；文件保持原样——下次文件刷新由官方回写捕获）
-const memTokens = new Map(); // uid → {accessToken, refreshToken, expiresAt}
+const memTokens = new Map(); // uid → {accessToken, refreshToken, expiresAt, sig}
 const refreshThrottle = new Map(); // uid → {at, authFailed}：按需刷新失败节流，杜绝无退避重试风暴
 const ON_DEMAND_RETRY_MS = 60 * 1000;        // 普通失败 60s 后可重试
 const ON_DEMAND_AUTHFAILED_MS = 5 * 60 * 1000; // 判定失效（401/吊销）5 分钟内不重复提交
+
+// 凭据文件被登录监听/刷新更新后，内存旧令牌必须立即失效，否则重登仍拿旧令牌
+function loadMemToken(uid) {
+  const c = credentialsForUid(uid);
+  if (!c) { memTokens.delete(uid); return null; }
+  const cached = { accessToken: c.accessToken, refreshToken: c.refreshToken, expiresAt: c.expiresAt, sig: authFileSig(uid) };
+  memTokens.set(uid, cached);
+  return cached;
+}
+function invalidateMem(uid) {
+  if (uid) { memTokens.delete(String(uid)); refreshThrottle.delete(String(uid)); }
+  else { memTokens.clear(); refreshThrottle.clear(); }
+}
+
 async function validTokenForUid(uid) {
   let cached = memTokens.get(uid);
-  if (!cached) {
-    const c = credentialsForUid(uid);
-    if (!c) return null;
-    cached = { accessToken: c.accessToken, refreshToken: c.refreshToken, expiresAt: c.expiresAt };
-    memTokens.set(uid, cached);
+  if (!cached || (cached.sig && cached.sig !== authFileSig(uid))) {
+    cached = loadMemToken(uid);
+    if (!cached) return null;
+    refreshThrottle.delete(uid);
   }
   if (cached.expiresAt && cached.expiresAt - Date.now() > 60_000) return cached.accessToken;
   if (!cached.refreshToken) return cached.accessToken; // 无 refresh 只能硬用
@@ -166,11 +199,9 @@ async function refreshUidInner(uid, { reason = 'manual' } = {}) {
   uid = String(uid);
   const expectSig = authFileSig(uid); // 刷新期间登录监听可能刚备份入池新令牌 → 落盘前比对
   let cached = memTokens.get(uid);
-  if (!cached) {
-    const c = credentialsForUid(uid);
-    if (!c) return { uid, ok: false, error: '无备份凭据' };
-    cached = { accessToken: c.accessToken, refreshToken: c.refreshToken, expiresAt: c.expiresAt };
-    memTokens.set(uid, cached);
+  if (!cached || (cached.sig && cached.sig !== expectSig)) {
+    cached = loadMemToken(uid);
+    if (!cached) return { uid, ok: false, error: '无备份凭据' };
   }
   if (!cached.refreshToken) return { uid, ok: false, error: '无 refresh token' };
   const tokenModule = require('./adapter.js');
@@ -209,9 +240,29 @@ async function refreshUidInner(uid, { reason = 'manual' } = {}) {
 
 // 当前内存令牌状态（不返回令牌内容，只给有效期）
 function tokenStatus(uid) {
-  const c = memTokens.get(uid) || (() => { const x = credentialsForUid(uid); return x ? { accessToken: x.accessToken, refreshToken: x.refreshToken, expiresAt: x.expiresAt } : null; })();
+  let c = memTokens.get(uid);
+  if (!c || (c.sig && c.sig !== authFileSig(uid))) c = loadMemToken(uid);
   if (!c) return null;
   return { hasRefresh: !!c.refreshToken, expiresAt: Number(c.expiresAt) || null, expired: !!c.expiresAt && c.expiresAt <= Date.now() };
+}
+
+// 凭据体检（只回传 JWT 元数据，绝不回传令牌内容）：typ / 签发域 / refresh / 过期
+function tokenDiagnostics(uid) {
+  const c = memTokens.get(uid);
+  if (!c || (c.sig && c.sig !== authFileSig(uid))) loadMemToken(uid);
+  const st = tokenStatus(uid);
+  if (!st) return null;
+  let typ = null;
+  let issHost = null;
+  try {
+    const payload = JSON.parse(Buffer.from(String(c.accessToken || '').split('.')[1] || '', 'base64').toString('utf8'));
+    typ = payload && payload.typ ? String(payload.typ).slice(0, 40) : null;
+    const iss = String((payload && payload.iss) || '');
+    const m = iss.match(/(workbuddy|codebuddy)\.(ai|cn)/i);
+    issHost = m ? m[0].toLowerCase() : null;
+  } catch (_) {}
+  const domain = String((credentialsForUid(uid) || {}).domain || '').toLowerCase();
+  return { ...st, typ, issHost, domain, offline: typ === 'Offline', hostMismatch: !!(issHost && domain && !domain.includes(issHost)) };
 }
 
 // ---- 令牌刷新落盘（原版 persistRefreshedAccount 语义）----
@@ -244,18 +295,16 @@ function sealInto(json, fieldPaths, values, key) {
 // 备份文件指纹（mtime+size）：用于检测刷新期间是否被外部更新（如登录监听写入新凭据）
 function authFileSig(uid) {
   try {
-    const pool = poolLazy();
-    const st = fs.statSync(path.join(pool.ACCOUNTS_DIR, `${String(uid)}.info`));
+    const st = fs.statSync(credentialFile(String(uid)));
     return `${st.mtimeMs}:${st.size}`;
   } catch (_) { return null; }
 }
 
-// 刷新成功后调用：把新令牌写回备份（扩展层 + 应用级若存在）
+// 刷新成功后调用：把新令牌写回当前生效的备份（应用级优先，不跨令牌域混写）
 // expectSig：刷新开始时的文件指纹；不一致说明备份已被更新（如刚保存新登录），放弃写回避免覆盖
 function persistTokens(uid, { accessToken, refreshToken, expiresIn, expectSig }) {
   try {
-    const pool = poolLazy();
-    const file = path.join(pool.ACCOUNTS_DIR, `${uid}.info`);
+    const file = credentialFile(uid);
     if (expectSig !== undefined) {
       const curSig = authFileSig(uid);
       if (curSig !== expectSig) {
@@ -281,22 +330,6 @@ function persistTokens(uid, { accessToken, refreshToken, expiresIn, expectSig })
       return false;
     }
     atomicWrite(file, JSON.stringify(json, null, 2), 0o600);
-    // 应用级副本（若存在则同步——信封模板用应用级文件自身的）
-    const appFile = path.join(pool.APPAUTH_DIR, `${uid}.info`);
-    if (fs.existsSync(appFile)) {
-      const appJson = (() => { try { return JSON.parse(fs.readFileSync(appFile, 'utf8')); } catch (_) { return null; } })();
-      if (appJson && appJson.auth && isEnvelope(appJson.auth.accessToken)) {
-        try {
-          sealInto(appJson, [['auth','accessToken'], ['auth','refreshToken']], {
-            'auth.accessToken': accessToken,
-            ...(refreshToken ? { 'auth.refreshToken': refreshToken } : {}),
-          }, key);
-          appJson.auth.lastRefreshTime = String(now);
-          appJson.auth.expiresAt = String(now + expiresInSec * 1000);
-          atomicWrite(appFile, JSON.stringify(appJson, null, 2), 0o600);
-        } catch (_) { /* 应用级同步失败不影响扩展层落盘 */ }
-      }
-    }
     return true;
   } catch (e) {
     log('keyring', `刷新落盘失败 uid=${String(uid).slice(0, 8)}…: ${e.message}`);
@@ -329,4 +362,4 @@ function sealValue(value, templateEnv, key) {
 
 function envelopeOf(v) { return JSON.parse(Buffer.from(v.envelope, 'base64').toString('utf8')); }
 
-module.exports = { staticKey, decryptAuthJson, credentialsForUid, validTokenForUid, refreshUid, tokenStatus, jwtHost, sealValue, envelopeOf, isEnvelope, persistTokens, authFileSig };
+module.exports = { staticKey, decryptAuthJson, decryptEnvelope, credentialFile, credentialsForUid, validTokenForUid, invalidateMem, refreshUid, tokenStatus, tokenDiagnostics, jwtHost, sealValue, envelopeOf, isEnvelope, persistTokens, authFileSig };

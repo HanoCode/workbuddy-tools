@@ -366,6 +366,7 @@ test('boot-client: decideBootAction 三分支决策', () => {
   assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: false, hasCdpArg: false }), 'launch');
   assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: true, hasCdpArg: true }), 'waiting');
   assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: true, hasCdpArg: false }), 'relaunch');
+  assert.strictEqual(bootClient.decideBootAction({ cdpUp: false, running: true, hasCdpArg: false, inspectFailed: true }), 'waiting');
 });
 
 const BOOT_BASE = { cdpPort: 9222, platform: 'darwin', bin: '/x/WorkBuddy.app/Contents/MacOS/Electron', sleep: async () => {} };
@@ -417,7 +418,7 @@ test('boot-client: bootEnsureClient 编排（全分支，依赖注入）', async
   let probes = 0;
   r = await bootClient.bootEnsureClient({
     ...BOOT_BASE,
-    probe: async () => (++probes >= 7), // 首轮窗口 6 次全空，宽限后第 7 次就绪
+    probe: async () => (++probes >= 3), // 首轮窗口 2 次全空，宽限后第 3 次就绪
     inspect: async () => ({ running: true, hasCdpArg: false }),
     restart: countRestart,
   });
@@ -466,6 +467,23 @@ test('boot-client: bootEnsureClient 编排（全分支，依赖注入）', async
 test('boot-client: inspectClientProcess 对不存在路径返回未运行', async () => {
   const st = await bootClient.inspectClientProcess('/nonexistent-wd-test/Electron');
   assert.deepStrictEqual(st, { running: false, hasCdpArg: false });
+});
+
+test('boot-client: 拒绝引导工具自身启动器（防套娃重启）', async () => {
+  const client = require('../daemon/client.js');
+  assert.strictEqual(client.isToolOwnApp('/Applications/WorkBuddy Tools.app/Contents/MacOS/launch'), true);
+  assert.strictEqual(client.isToolOwnApp('/Applications/WorkBuddy.app/Contents/MacOS/Electron'), false);
+  let restarts = 0;
+  const r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    bin: '/Applications/WorkBuddy Tools.app/Contents/MacOS/launch',
+    probe: async () => false,
+    inspect: async () => ({ running: true, hasCdpArg: false }),
+    restart: async () => { restarts++; },
+  });
+  assert.strictEqual(r.action, 'failed');
+  assert.ok(/拒绝引导工具自身启动器/.test(r.error));
+  assert.strictEqual(restarts, 0);
 });
 
 test('platform-paths: 三平台应用支持根 / 扩展数据根 / 登录凭据目录', () => {
@@ -611,4 +629,107 @@ test('积分口径拆分：体验版包不计入 clientCredits，segments 带 tr
   assert.strictEqual(zero.credits, 0);
   assert.strictEqual(zero.clientCredits, 0);
   assert.strictEqual(zero.trialCredits, 0);
+});
+
+test('clientDebugState: 仅连续命中阈值且进程在跑才标记 needsDebugRelaunch，恢复即清零', () => {
+  const dbg = require('../daemon/client-debug-state.js');
+  const logs = [];
+  const note = (m) => logs.push(m);
+  dbg.reset();
+  assert.strictEqual(dbg.CLIENT_DEBUG_MISS_THRESHOLD, 3);
+  assert.strictEqual(dbg.update({ cdpConnected: false, cdpReachable: false, clientRunning: null }, note).needsDebugRelaunch, false);
+  assert.strictEqual(dbg.snapshot().consecutiveMiss, 0, '探测结果未知时不计数');
+  for (let i = 0; i < 2; i++) {
+    assert.strictEqual(dbg.update({ cdpConnected: false, cdpReachable: false, clientRunning: true }, note).needsDebugRelaunch, false);
+  }
+  assert.strictEqual(dbg.update({ cdpConnected: false, cdpReachable: false, clientRunning: true }, note).needsDebugRelaunch, true);
+  assert.ok(logs.some((m) => m.includes('一键恢复')));
+  assert.strictEqual(dbg.update({ cdpConnected: true, cdpReachable: true, clientRunning: true }, note).needsDebugRelaunch, false);
+  assert.strictEqual(dbg.snapshot().consecutiveMiss, 0);
+  // CDP 端口可达但未匹配到 target：不误报为调试端口丢失
+  for (let i = 0; i < 4; i++) dbg.update({ cdpConnected: false, cdpReachable: true, clientRunning: true }, note);
+  assert.strictEqual(dbg.snapshot().needsDebugRelaunch, false);
+  assert.strictEqual(dbg.snapshot().consecutiveMiss, 0);
+  // 进程未运行：清零
+  dbg.update({ cdpConnected: false, cdpReachable: false, clientRunning: true }, note);
+  assert.strictEqual(dbg.update({ cdpConnected: false, cdpReachable: false, clientRunning: false }, note).consecutiveMiss, 0);
+  dbg.reset();
+});
+
+test('运行期一键恢复已接线：/api/client/relaunch 免 token，状态与恢复横幅已暴露', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const server = fs.readFileSync(path.join(root, 'daemon', 'server.js'), 'utf8');
+  const daemon = fs.readFileSync(path.join(root, 'daemon', 'daemon.js'), 'utf8');
+  assert.ok(server.includes("['POST', '/api/client/relaunch', 'clientRelaunch']"));
+  assert.ok(server.includes("p === '/api/client/relaunch'"));
+  assert.ok(server.includes('id="wd-relaunch"'));
+  assert.ok(daemon.includes('async clientRelaunch()'));
+  assert.ok(daemon.includes('clientDebug.update('));
+  assert.ok(daemon.includes('clientDebug: {'));
+});
+
+test('启动器版本替换：双击新版 .app 时强制替换旧守护，避免复用旧代码', () => {
+  const wdctl = require('../bin/wdctl.js');
+  assert.strictEqual(wdctl.shouldReplaceDaemon('0.4.0', '0.4.1'), true);
+  assert.strictEqual(wdctl.shouldReplaceDaemon('0.4.1', '0.4.1'), false);
+  assert.strictEqual(wdctl.shouldReplaceDaemon('', '0.4.1'), false);
+  assert.strictEqual(wdctl.shouldReplaceDaemon('0.4.0', ''), false);
+  assert.strictEqual(wdctl.localVersion({ root: path.join(__dirname, '..') }), require('../package.json').version);
+});
+
+test('macOS 进程探测：lsof 过滤 Electron 并放大缓冲，避免 ENOBUFS 误判客户端未运行', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const client = require('../daemon/client.js');
+  const bin = '/Applications/WorkBuddy.app/Contents/MacOS/Electron';
+  const out = [
+    `Electron 66702 bws txt REG 1,17 205296 74353632 ${bin}`,
+    'Electron 111 bws txt REG 1,17 1 2 /Applications/Other.app/Contents/MacOS/Electron',
+    `Electron 66702 bws txt REG 1,17 205296 74353632 /Applications/WorkBuddy Tools.app/Contents/MacOS/launch`,
+  ].join('\n');
+  assert.deepStrictEqual(client.parseLsofPids(out, bin), [66702]);
+  const src = fs.readFileSync(path.join(__dirname, '..', 'daemon', 'client.js'), 'utf8');
+  assert.ok(src.includes("'-c', 'Electron'"));
+  assert.ok(src.includes('maxBuffer: 32 * 1024 * 1024'));
+});
+
+test('boot-client: 进程探测受限时保守等待，不误杀带参冷启动客户端', async () => {
+  let restarts = 0;
+  const r = await bootClient.bootEnsureClient({
+    ...BOOT_BASE,
+    probe: async () => false,
+    inspect: async () => ({ running: true, hasCdpArg: false, inspectFailed: true }),
+    restart: async () => { restarts++; },
+  });
+  assert.strictEqual(r.action, 'waiting');
+  assert.strictEqual(restarts, 0);
+});
+
+test('cdp 通道：stop/forceReconnect 递增代际且重连定时器去重', () => {
+  const { CdpChannel } = require('../daemon/channels/cdp.js');
+  const c = new CdpChannel({ port: 9222 });
+  const e0 = c.epoch;
+  c.scheduleReconnect(60000, e0);
+  const firstTimer = c.reconnectTimer;
+  c.scheduleReconnect(60000, e0);
+  assert.notStrictEqual(c.reconnectTimer, firstTimer, '重复调度应清除旧定时器');
+  c.stop();
+  assert.ok(c.epoch > e0);
+  assert.strictEqual(c.reconnectTimer, null);
+});
+
+test('令牌失效判定与官方 UA 版本对齐 health.js 收紧口径/动态客户端版本', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const adapter = require('../daemon/adapter.js');
+  assert.ok(/WorkBuddy\/\d+\.\d+\.\d+/.test(adapter.CLIENT_UA['User-Agent']));
+  assert.ok(!adapter.CLIENT_UA['User-Agent'].includes('5.14.1'));
+  const adapterSrc = fs.readFileSync(path.join(root, 'daemon', 'adapter.js'), 'utf8');
+  const daemon = fs.readFileSync(path.join(root, 'daemon', 'daemon.js'), 'utf8');
+  const health = fs.readFileSync(path.join(root, 'daemon', 'health.js'), 'utf8');
+  const needle = '令牌(已)?(失效|过期|无效)';
+  assert.ok(adapterSrc.includes(needle) && daemon.includes(needle) && health.includes(needle));
 });

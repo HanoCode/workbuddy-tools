@@ -107,6 +107,12 @@ async function main() {
       return out(await api('POST', '/api/doctor', { network: hasFlag('network') }));
     case 'todo':
       return out(await api('GET', '/api/todo'));
+    case 'expiry':
+      return out(await api('GET', '/api/credits/expiry'));
+    case 'ledger':
+      return out(await api('GET', '/api/credit-ledger', { days: rest[0] }));
+    case 'watch':
+      return out(await api('POST', '/api/upstream-watch/run'));
     case 'groups': {
       const sub = rest[0] || 'list';
       if (sub === 'list') return out(await api('GET', '/api/groups'));
@@ -167,6 +173,9 @@ async function main() {
   switch <uid>             切换账号（后台轮询进度）
   doctor [--network]       自检（--network 加令牌/积分连通性）
   todo                     待办概览
+  expiry                   积分到期分桶（7 天内）
+  ledger [天]              积分收支总账（只记余额差，不归因）
+  watch                    立即探测官方只读端点指纹
   groups [list|create|set|active|remove]
   trash [list|restore|purge|empty]
   config [get|set k=v ...]

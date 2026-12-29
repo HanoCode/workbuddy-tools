@@ -79,13 +79,13 @@ async function waitFor(fn, tries, gapMs) {
 function token(cfg) {
   try { return fs.readFileSync(path.join(cfg.dataDir, '.api-token'), 'utf8').trim(); } catch (_) { return ''; }
 }
-async function postApi(cfg, p) {
+async function postApi(cfg, p, timeoutMs = 10000) {
   const t = token(cfg);
   if (!t) return null;
   try {
     const r = await fetch(`http://127.0.0.1:${cfg.port}${p}`, {
       method: 'POST', headers: { 'X-WorkDaddy-Token': t, 'Content-Type': 'application/json' },
-      body: '{}', signal: AbortSignal.timeout(10000),
+      body: '{}', signal: AbortSignal.timeout(timeoutMs),
     });
     return r.ok ? await r.json() : null;
   } catch (_) { return null; }
@@ -101,35 +101,14 @@ function spawnDetached(cfg, script, logFile) {
   return child.pid;
 }
 
-async function start(cfg) {
-  fs.mkdirSync(cfg.dataDir, { recursive: true });
-  let st = await apiStatus(cfg);
-  if (st) {
-    console.log(`daemon 已在运行（端口 ${cfg.port}）`);
-  } else {
-    const pid = spawnDetached(cfg, DAEMON, cfg.logFile);
-    console.log(`→ 启动 daemon（pid ${pid}，端口 ${cfg.port}）…`);
-    if (!await waitFor(() => apiStatus(cfg), 20, 500)) {
-      console.error(`✗ daemon 启动失败，日志：${cfg.logFile}`);
-      return 1;
-    }
-    console.log('✓ daemon 就绪');
-  }
-  // daemon 的 bootEnsureClient 负责拉起/重启客户端；已运行的实例若未注入则显式重启一次
-  st = await apiStatus(cfg);
-  if (st && st.cdp && st.cdp.injected === false) {
-    console.log('→ 面板未注入，重启客户端为调试模式…');
-    await postApi(cfg, '/api/client/restart');
-  }
-  const injected = await waitFor(async () => { const s = await apiStatus(cfg); return !!(s && s.cdp && s.cdp.injected); }, 30, 1000);
-  console.log(injected ? '✓ 面板已注入（右下角机器人按钮）' : '… 尚未确认注入，详见状态页');
-  console.log(`状态页: http://127.0.0.1:${cfg.port}/console`);
-  console.log(`数据目录: ${cfg.dataDir}`);
-  console.log(`停止: node bin/wdctl.js stop${cfg.profile === 'ai' ? ' --profile=ai' : ''}`);
-  return 0;
+function localVersion(cfg) {
+  try { return String(require(path.join(cfg.root, 'package.json')).version || ''); } catch (_) { return ''; }
+}
+function shouldReplaceDaemon(runningVersion, localVer) {
+  return !!(runningVersion && localVer && runningVersion !== localVer);
 }
 
-async function stop(cfg) {
+async function stopDaemon(cfg) {
   const pid = lockPid(cfg);
   if (pidAlive(pid)) {
     try { process.kill(pid, 'SIGTERM'); } catch (_) {}
@@ -139,7 +118,7 @@ async function stop(cfg) {
       console.log(`… SIGTERM 未退出，升级 SIGKILL（pid ${pid}）`);
       try { process.kill(pid, 'SIGKILL'); } catch (_) {}
       const gone2 = await waitFor(async () => !pidAlive(pid), 8, 250);
-      if (!gone2) { console.error(`✗ daemon 停止失败（pid ${pid} 仍存活）`); return 1; }
+      if (!gone2) { console.error(`✗ daemon 停止失败（pid ${pid} 仍存活）`); return false; }
     }
     console.log(`✓ daemon 已停止（pid ${pid}）`);
   } else {
@@ -149,6 +128,66 @@ async function stop(cfg) {
   if (fs.existsSync(cfg.lockFile) && !pidAlive(lockPid(cfg))) {
     try { fs.unlinkSync(cfg.lockFile); } catch (_) {}
   }
+  return true;
+}
+
+async function start(cfg) {
+  fs.mkdirSync(cfg.dataDir, { recursive: true });
+  let st = await apiStatus(cfg);
+  const want = localVersion(cfg);
+  // 对齐原版 launcher：常驻守护版本与本次安装版本不一致时必须替换，
+  // 否则双击新版 .app 仍连着旧进程，新代码永远不生效。
+  if (st && shouldReplaceDaemon(st.version, want)) {
+    console.log(`→ 检测到旧版守护 v${st.version}，替换为 v${want}…`);
+    if (!await stopDaemon(cfg)) return 1;
+    await waitFor(async () => !(await apiStatus(cfg)), 6, 300);
+    st = null;
+  }
+  let freshStart = false;
+  if (st) {
+    console.log(`daemon 已在运行（端口 ${cfg.port}，v${st.version || '?'}）`);
+  } else {
+    freshStart = true;
+    const pid = spawnDetached(cfg, DAEMON, cfg.logFile);
+    console.log(`→ 启动 daemon（pid ${pid}，端口 ${cfg.port}）…`);
+    if (!await waitFor(() => apiStatus(cfg), 20, 500)) {
+      console.error(`✗ daemon 启动失败，日志：${cfg.logFile}`);
+      return 1;
+    }
+    console.log('✓ daemon 就绪');
+  }
+  // daemon 的 bootEnsureClient 负责冷启动引导（避免与此处并发重启客户端）；
+  // 复用已运行守护时若 CDP 断连，则由这里主动 /api/client/relaunch 恢复调试模式
+  // （对齐原版 launcher 的自动重启+手动注入语义）。
+  let injected = false;
+  let recovered = false;
+  for (let i = 0; i < 60; i++) {
+    const s = await apiStatus(cfg);
+    if (s && s.cdp && s.cdp.injected) { injected = true; break; }
+    if (!freshStart && !recovered && i >= 3) {
+      recovered = true;
+      const dbg = s && s.clientDebug;
+      const need = (dbg && dbg.needsDebugRelaunch) || !(await cdpUp(cfg));
+      if (need) {
+        console.log('→ 面板未注入，重启客户端为调试模式…');
+        // relaunch 内部最长约 148s（退出 28s + CDP 等待 60s + waitInjected 60s），
+        // 超时必须大于该上限，否则每次慢启动都会超时并误触发第二次客户端重启
+        const r = await postApi(cfg, '/api/client/relaunch', 180000);
+        // 仅显式失败才兜底 restart；超时（null）不代表失败，避免重复重启客户端
+        if (r && r.ok === false) await postApi(cfg, '/api/client/restart', 180000);
+      }
+    }
+    if (i === 4 || i === 18) await postApi(cfg, '/api/inject');
+    if (i < 59) await new Promise((r) => setTimeout(r, 1000));
+  }
+  console.log(injected ? '✓ 面板已注入（右下角机器人按钮）' : `… 面板尚未注入；排障见 http://127.0.0.1:${cfg.port}/console`);
+  console.log(`数据目录: ${cfg.dataDir}`);
+  console.log(`停止: node bin/wdctl.js stop${cfg.profile === 'ai' ? ' --profile=ai' : ''}`);
+  return 0;
+}
+
+async function stop(cfg) {
+  if (!await stopDaemon(cfg)) return 1;
   if (String(process.env.STOP_NO_CLIENT_RESTART || '') === '1') {
     console.log('提示：客户端仍以调试模式运行；下次正常打开客户端即恢复普通模式。');
     return 0;
@@ -163,8 +202,14 @@ async function stop(cfg) {
       const env = { ...process.env };
       delete env.NODE_ENV;
       delete env.WORKBUDDY_REMOTE_DEBUGGING_PORT;
-      const c = spawn(bin, [], { env, detached: true, stdio: 'ignore', windowsHide: true });
-      c.unref();
+      if (process.platform === 'darwin') {
+        // 对齐原版：LaunchServices 启动 .app，避免 Electron 单实例锁吞掉参数/丢失应用身份
+        const appBundle = path.resolve(bin, '..', '..', '..');
+        spawn('open', ['-a', appBundle], { env, detached: true, stdio: 'ignore' }).unref();
+      } else {
+        const c = spawn(bin, [], { env, detached: true, stdio: 'ignore', windowsHide: true });
+        c.unref();
+      }
       console.log('✓ 客户端已恢复普通模式（注入面板已清除）');
     }
   } catch (e) { console.log(`（客户端重启跳过：${e.message}）`); }
@@ -239,5 +284,5 @@ async function main() {
   return 1;
 }
 
-module.exports = { resolveConfig, nodeFlags, PROFILES };
+module.exports = { resolveConfig, nodeFlags, PROFILES, localVersion, shouldReplaceDaemon };
 if (require.main === module) main().then((c) => { process.exitCode = c; }, (e) => { console.error(e.message); process.exitCode = 1; });

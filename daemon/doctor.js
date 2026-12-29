@@ -91,6 +91,22 @@ async function run({ network = false, cdp = null } = {}) {
     add('lock', '单实例锁', lockPid === process.pid ? 'ok' : 'warn', `锁 pid=${lockPid} · 当前 ${process.pid}`, '');
   } catch (_) { add('lock', '单实例锁', 'warn', '锁文件缺失', ''); }
 
+  // 6b) 凭据体检（只读元数据，不输出令牌）：Offline 令牌、签发域与备份 domain 不一致、缺 refresh、失效粘连
+  try {
+    const keyring = require('./keyring.js');
+    const tk = require('./token-keepalive.js');
+    const list = accounts.filter((a) => !a.missing).map((a) => ({ uid: a.uid, nickname: a.nickname, d: keyring.tokenDiagnostics(a.uid) })).filter((x) => x.d);
+    const offline = list.filter((x) => x.d.offline).length;
+    const mismatch = list.filter((x) => x.d.hostMismatch).length;
+    const noRefresh = list.filter((x) => !x.d.hasRefresh).length;
+    const expired = list.filter((x) => x.d.expired).length;
+    const stuck = list.filter((x) => tk.authFailedCached(x.uid)).length;
+    const bad = offline + mismatch + noRefresh + stuck;
+    add('credentials', '凭据体检', bad ? 'warn' : 'ok',
+      `可读 ${list.length} · Offline 令牌 ${offline} · 域不一致 ${mismatch} · 无 refresh ${noRefresh} · 已过期 ${expired} · 失效粘连 ${stuck}`,
+      bad ? '对异常账号重新登录并更新备份（Offline/域不一致需确认登录态来源）' : '');
+  } catch (e) { add('credentials', '凭据体检', 'warn', e.message, ''); }
+
   // 7) 分组与回收站完整性
   try {
     const g = require('./groups.js').read();
@@ -151,12 +167,39 @@ function todo() {
     else if (h && (h.status === 'auth_failed' || h.expired)) push(`auth:${a.uid}`, 'high', `${a.nickname} 令牌失效`, '需重新登录', '重新登录', a.uid);
     if (st && !st.ok && st.status !== 'INACTIVE' && st.status !== 'PENDING') push(`checkin:${a.uid}`, 'medium', `${a.nickname} 今日签到失败`, st.reason || '', '重试签到', a.uid);
     if (st && st.status === 'PENDING') push(`pending:${a.uid}`, 'low', `${a.nickname} 签到待回读`, '已提交但服务端未确认，下轮自动重试', '稍后复查', a.uid);
-    if (h && h.segments && h.segments.length) {
-      const soon = h.segments.find((s) => s.expiresAt && s.expiresAt > Date.now() && s.expiresAt - Date.now() <= 7 * 86400 * 1000 && s.remaining > 0);
-      if (soon) push(`expiry:${a.uid}`, 'medium', `${a.nickname} 积分 7 天内到期`, `剩余 ${soon.remaining} · ${new Date(soon.expiresAt).toLocaleDateString('zh-CN')}`, '优先使用或切换', a.uid);
-    }
     if (h && typeof h.credits === 'number' && h.credits < ps.settings().creditFloor) push(`low:${a.uid}`, 'low', `${a.nickname} 积分低于保底`, `剩余 ${h.credits} < ${ps.settings().creditFloor}`, '检查额度', a.uid);
   }
+  // 积分到期：按到期日聚合（区分月包清零 / 活动赠送）
+  try {
+    const exp = require('./expiry.js').fromCache(accounts, { days: 7 });
+    for (const b of exp.buckets) {
+      const when = `${new Date(b.expiresAt).toLocaleDateString('zh-CN')}（${Math.max(0, Math.ceil((b.expiresAt - Date.now()) / 86400000))} 天内）`;
+      const parts = [];
+      if (b.monthly) parts.push(`月包清零 ${b.monthly}`);
+      if (b.campaign) parts.push(`活动到期 ${b.campaign}`);
+      push(`expiry:${b.date}`, 'medium', `积分到期 ${when}`,
+        `合计 ${b.remaining} 分 · ${parts.join(' / ')} · 涉及 ${b.accounts.length} 个账号`, '优先使用或切换', b.accounts[0] && b.accounts[0].uid);
+    }
+  } catch (_) {}
+  // 任务快照：未覆盖/待领任务（来自上一轮巡收落盘，零网络）
+  try {
+    const sst = readJson(path.join(DATA_DIR, 'scheduler-state.json'), {});
+    const snap = sst.lastTaskSnapshot || {};
+    for (const [uid, row] of Object.entries(snap)) {
+      if (!row || !(row.claimable > 0)) continue;
+      const a = accounts.find((x) => x.uid === uid);
+      push(`tasks:${uid}`, 'low', `${a ? a.nickname : uid.slice(0, 8)} 有可领任务`,
+        `待领 ${row.claimable} 项 · 已完成 ${row.completed || 0}/${row.total || 0}`, '查看成长页或执行巡收', uid);
+    }
+  } catch (_) {}
+  // 官方端点哨兵：结构变化 / 端点失效
+  try {
+    const w = require('./upstream-watch.js').status();
+    if (w.changed || w.failing) {
+      const bad = (w.items || []).filter((i) => i.changed || i.failing).map((i) => `${i.name}${i.changed ? ' 结构变化' : ''}${i.failing ? ' 失败' : ''}`);
+      push('upstream-watch', 'medium', '官方端点发生变化', bad.join('、').slice(0, 140), '查看端点哨兵状态，核对 adapter.js');
+    }
+  } catch (_) {}
   try {
     const rl = ratelimit.list({ activeOnly: true });
     for (const r of (rl.items || rl.records || []).slice(0, 8)) {

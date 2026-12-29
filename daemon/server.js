@@ -20,6 +20,11 @@ const EXT_ROUTES = [
   ['POST', '/api/growth/keepalive', 'growthKeepalive'],
   ['GET', '/api/growth/keepalive/status', 'growthKeepaliveStatus'],
   ['POST', '/api/growth/action', 'growthAction'],
+  ['GET', '/api/credits/expiry', 'creditsExpiry'],
+  ['GET', '/api/credit-ledger', 'creditLedger'],
+  ['GET', '/api/upstream-watch', 'upstreamWatchStatus'],
+  ['POST', '/api/upstream-watch/run', 'upstreamWatchRun'],
+  ['POST', '/api/accounts/skip-tasks', 'accountsSetSkipTasks'],
   ['GET', '/api/usage', 'usageReport'],
   ['POST', '/api/usage/sync', 'usageSync'],
   ['GET', '/api/free-quota', 'freeQuota'],
@@ -49,6 +54,9 @@ const EXT_ROUTES = [
   ['POST', '/api/update/download', 'updateDownload'],
   ['POST', '/api/update/apply', 'updateApply'],
   ['POST', '/api/update/rollback', 'updateRollback'],
+  ['GET', '/api/release/status', 'releaseStatus'],
+  ['POST', '/api/release/check', 'releaseCheck'],
+  ['POST', '/api/release/apply', 'releaseApply'],
   ['GET', '/api/apps', 'discoveredApps'],
   ['POST', '/api/apps/target', 'setAppTarget'],
   ['GET', '/api/persona', 'personaInfo'],
@@ -83,6 +91,7 @@ const EXT_ROUTES = [
   ['POST', '/api/growth/plus', 'growthPlus'],
   ['POST', '/api/growth/activity', 'growthActivity'],
   ['POST', '/api/growth/nightowl', 'growthNightOwl'],
+  ['POST', '/api/client/relaunch', 'clientRelaunch'],
 ];
 
 const ORIGIN_RE = /^(file:|null$)|^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$|(\.|^)(workbuddy|codebuddy)\.(cn|ai)$/i;
@@ -116,7 +125,8 @@ function createServer({ port, token, handlers }) {
       }
       return;
     }
-    const needToken = !(p === '/api/status' || p === '/api/ping' || p === '/console' || p === '/api/summary' || p.startsWith('/wdgw/'));
+    // /api/client/relaunch 仅 loopback 可达且不返回凭据：面板消失时用户仍需从状态页一键恢复注入
+    const needToken = !(p === '/api/status' || p === '/api/ping' || p === '/console' || p === '/api/summary' || p === '/api/client/relaunch' || p.startsWith('/wdgw/'));
     if (needToken) {
       const sup = Buffer.from(String(req.headers['x-workdaddy-token'] || ''));
       const exp = Buffer.from(String(token));
@@ -188,7 +198,8 @@ function createServer({ port, token, handlers }) {
       // ---- 健康巡检 / 成长 ----
       if (req.method === 'GET' && p === '/api/health') {
         const id = url.searchParams.get('id') || '';
-        const r = await handlers.health(id);
+        const refresh = url.searchParams.get('refresh') === '1';
+        const r = await handlers.health(id, { refresh });
         return json(200, r);
       }
       if (req.method === 'GET' && p === '/api/growth') {
@@ -458,7 +469,9 @@ async function showSummary(){
   const s=await j('/api/summary');setSub('daemon v'+s.version+' · 当前账号 '+(s.current||'未知'));
   // 未激活：一条静态提示（不打断本页数据查看），引导到客户端面板激活
   const licBanner=(s.license&&s.license.configured&&!s.license.pro)?'<div class="lock" style="margin-bottom:14px">自动化能力未激活（自动签到/巡收/跨机迁移受限，手动操作与数据查看不受影响）。关注公众号 <b>科技毒瘤君</b> 回复关键词获取验证码，在客户端面板「账号」页粘贴激活即可。</div>':'';
-  $('page').innerHTML=licBanner+'<div class="grid">'+
+  const cd=s.clientDebug||{};
+  const relaunchBanner=cd.needsDebugRelaunch?'<div class="card" style="margin-bottom:14px;border-color:#d89614;background:rgba(216,150,20,.09)"><b>⚠ 客户端需要恢复</b><div style="font-size:13px;color:var(--t2);margin:6px 0 10px">WorkBuddy 正在运行，但未以调试模式启动（通常是官方自动更新后重启导致），面板无法注入。点击下方按钮以调试模式重启客户端并恢复注入。</div><button class="btn pri" id="wd-relaunch">重新启动客户端并恢复</button><span id="wd-relaunch-msg" style="margin-left:10px;font-size:12px;color:var(--t2)"></span></div>':'';
+  $('page').innerHTML=relaunchBanner+licBanner+'<div class="grid">'+
     '<div class="card"><div class="k">账号池</div><div class="v">'+s.accounts.length+' <small>个</small></div></div>'+
     '<div class="card"><div class="k">池内积分</div><div class="v">'+fmtC(s.totalCredits)+'</div></div>'+
     '<div class="card"><div class="k">今日签到</div><div class="v">'+s.scheduler.todayOk+' <small>/ '+s.scheduler.todayTotal+'</small></div></div>'+
@@ -470,6 +483,12 @@ async function showSummary(){
       '<td style="text-align:right">'+(a.creditUnlimited?'∞':fmtC(a.credits))+'</td></tr>').join('')+'</tbody></table>'+
     '<h2>最近会话保留</h2><div class="card">'+(s.keep.history.length?s.keep.history.map(h=>'<div class="hist">'+fmt(h.at)+' · '+esc(h.fromNickname)+' → '+esc(h.toNickname)+' · 复制 <b>'+h.copied+'</b>'+(h.failed?' <span class="err">失败 '+h.failed+'</span>':'')+'</div>').join(''):'切换账号时自动保留最近会话（血缘 '+s.keep.lineage+' 条）。')+'</div>'+
     '<h2>token</h2><div class="rows"><div class="row"><span class="k">已保存 <span class="d">成长/模型/自动化页需要</span></span><span>'+(TK()?'<span class="tag t-ok">已保存</span>':'<span class="tag t-g">未保存</span>')+'</span></div></div>';
+  const rb=$('wd-relaunch');
+  if(rb)rb.addEventListener('click',async()=>{
+    rb.disabled=true;$('wd-relaunch-msg').textContent='正在重启客户端…';
+    try{await j('/api/client/relaunch',{method:'POST',body:'{}'});$('wd-relaunch-msg').textContent='已重启，等待面板恢复…';setTimeout(()=>showSummary(),8000);}
+    catch(e){$('wd-relaunch-msg').textContent='恢复失败：'+e.message;rb.disabled=false;}
+  });
 }
 // ---- 成长 ----
 async function showGrowth(){

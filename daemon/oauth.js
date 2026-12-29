@@ -11,10 +11,11 @@ const { AUTH_FILE, DATA_DIR, log, readJson } = require('./core.js');
 const { openExternal } = require('./platform-paths.js');
 const pool = require('./pool.js');
 const health = require('./health.js');
+const checkin = require('./checkin.js');
 
 const HOST = 'https://www.codebuddy.cn'; // CN 域（与官方登录文件 auth.domain 一致）
 const PLATFORM = process.env.WD_OAUTH_PLATFORM || 'workbuddy';
-const TTL_MS = 5 * 60 * 1000;
+const TTL_MS = 15 * 60 * 1000;
 
 const states = new Map(); // loginId → {state, expiresAt, authUrl, account| null, error}
 
@@ -43,7 +44,7 @@ async function start() {
   }
   const loginId = crypto.randomBytes(8).toString('hex');
   states.set(loginId, { state: j.data.state, authUrl: j.data.authUrl, expiresAt: Date.now() + TTL_MS, account: null, error: null });
-  // 5 分钟后清理
+  // 15 分钟后清理
   setTimeout(() => states.delete(loginId), TTL_MS + 1000).unref?.();
   openInBrowser(j.data.authUrl);
   log('oauth', `start ok loginId=${loginId} state=${j.data.state.slice(0, 8)}…`);
@@ -140,10 +141,15 @@ async function poll(loginId) {
 
   // 先判定「已有账号凭据更新 vs 全新账号」（saveExternalAccount 会建 meta，之后读就恒为 existed）
   const existed = !!((readJson(path.join(DATA_DIR, 'meta.json'), {}) || {}).accounts || {})[uid];
-  // 只写备份（保存到池），不动当前登录文件
-  const saved = pool.saveExternalAccount(uid, nickname, Buffer.from(JSON.stringify(envelope, null, 2), 'utf8'));
-  // 令牌域切换：新令牌入池后让积分/健康缓存失效（下次巡检按新令牌重探）
+  // 只写备份（保存到池），不动当前登录文件；已有应用级备份的账号同步写入新令牌
+  const saved = pool.saveExternalAccount(uid, nickname, Buffer.from(JSON.stringify(envelope, null, 2), 'utf8'), {
+    accessToken: access, refreshToken: refresh,
+    lastRefreshTime: newAuth.lastRefreshTime, expiresAt: newAuth.expiresAt, refreshExpiresAt: newAuth.refreshExpiresAt,
+  });
+  // 令牌域切换：新令牌入池后让内存旧令牌、积分/健康缓存与当天签到失败记录失效（下次巡检按新令牌重探）
+  require('./keyring.js').invalidateMem(uid);
   health.invalidate(uid);
+  checkin.invalidate(uid);
   st.account = { uid, nickname, uin: newAccount.uin || '', existed };
   states.delete(loginId);
   log('oauth', `登录成功 uid=${String(uid).slice(0, 8)}… nickname=${nickname} backup=${saved ? 'ok' : 'fail'} existed=${existed}`);

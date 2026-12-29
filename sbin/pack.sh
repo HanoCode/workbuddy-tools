@@ -90,21 +90,30 @@ DMG="$OUT/WorkBuddy-Tools-$VERSION-darwin.dmg"
 if [ "$(uname)" = "Darwin" ] && command -v hdiutil >/dev/null 2>&1; then
   APP_NAME="WorkBuddy Tools.app"
   APP_STAGE="$STAGE_ROOT/dmg/$APP_NAME"
-  mkdir -p "$APP_STAGE/Contents/MacOS" "$APP_STAGE/Contents/Resources/app" "$STAGE_ROOT/dmg"
+  mkdir -p "$APP_STAGE/Contents/MacOS" "$APP_STAGE/Contents/Resources" "$STAGE_ROOT/dmg"
 
-  # 运行时文件 = 与 zip 完全一致的内容，收进 Resources/app
-  cp -R "$STAGE_ROOT/WorkBuddy-Tools-$VERSION-darwin/" "$APP_STAGE/Contents/Resources/app/"
+  # 运行时文件 = 与 zip 完全一致的内容，收进 Resources/app（目标目录不存在，cp -R 直接生成扁平结构）
+  cp -R "$STAGE_ROOT/WorkBuddy-Tools-$VERSION-darwin" "$APP_STAGE/Contents/Resources/app"
 
-  # 启动器：定位 Node（WorkBuddy 自带运行时 → 常见安装位 → PATH）→ 启动守护 → 打开状态页
+  # 启动器：定位 Node（WorkBuddy 自带运行时 → 常见安装位 → PATH）→ 启动守护 → 就绪后打开状态页
+  # 目录基准沿用原版 WorkDaddy launcher：$(dirname "$0")/.. = Contents，Resources 不再叠一层 Contents
   cat > "$APP_STAGE/Contents/MacOS/launch" <<'LAUNCH'
 #!/usr/bin/env bash
-# WorkBuddy Tools.app 启动器：双击 = 启动守护进程并打开状态页
+# WorkBuddy Tools.app 启动器：双击 = 启动守护进程并把面板注入 WorkBuddy（对齐原版 WorkDaddy launcher）
 set -u
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-APP_RES="$APP_DIR/Contents/Resources/app"
+APP_RES="$APP_DIR/Resources/app"
 LOG="$HOME/Library/Logs/WorkBuddy-Tools-launch.log"
 exec >> "$LOG" 2>&1
+notify() {
+  /usr/bin/osascript -e "display notification \"$1\" with title \"WorkBuddy Tools\"" >/dev/null 2>&1 || true
+}
+activate_target_app() {
+  # 对齐原版：本工具只负责启动/注入；前台归属应回到用户实际使用的 WorkBuddy。
+  /usr/bin/osascript -e 'tell application "WorkBuddy" to activate' >/dev/null 2>&1 || true
+}
 echo "[$(date '+%F %T')] launch: 启动中"
+notify "正在启动守护进程并注入面板…"
 NODE_BIN=""
 for c in "$HOME/.workbuddy/binaries/node/versions/"*/bin/node /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
   [ -x "$c" ] && NODE_BIN="$c" && break
@@ -117,13 +126,28 @@ if [ -z "$NODE_BIN" ]; then
 fi
 export PATH="$(dirname "$NODE_BIN"):$PATH"
 echo "node: $NODE_BIN ($("$NODE_BIN" -v))"
-cd "$APP_RES"
+cd "$APP_RES" || { echo "✗ 资源目录不存在: $APP_RES"; exit 1; }
 # dmg 拷贝可能丢可执行位（原版 1.0.4 同类坑）：入口脚本自检恢复
 chmod +x scripts/*.sh bin/*.js 2>/dev/null || true
-sh scripts/wdctl.sh start || echo "wdctl start 退出码 $?"
+# 原版做法：守护未起才拉起并轮询 /api/status 确认就绪；启动失败不外开来不及服务的状态页
+sh scripts/wdctl.sh start
+RC=$?
+if [ "$RC" -ne 0 ]; then
+  echo "✗ wdctl start 失败（退出码 $RC）"
+  /usr/bin/osascript -e 'display notification "守护进程启动失败，详见 ~/Library/Logs/WorkBuddy-Tools-launch.log" with title "WorkBuddy Tools"' >/dev/null 2>&1 || true
+  exit "$RC"
+fi
+# 对齐原版：工作入口是 WorkBuddy 右下角的注入面板，不主动打开浏览器状态页。
+# wdctl.sh start 已等待注入并主动补注；这里只在仍未注入时给出诊断提示（/console 仅作排障入口）。
 if [ -z "${WORKBUDDY_TOOLS_NO_OPEN:-}" ]; then
-  sleep 2
-  open "http://127.0.0.1:47832/console"
+  if ! curl -fsS -m 1 "http://127.0.0.1:47832/api/status" 2>/dev/null | grep -q '"injected":true'; then
+    echo "✗ 面板尚未注入 WorkBuddy；排障见 http://127.0.0.1:47832/console 与 $LOG"
+    /usr/bin/osascript -e 'display notification "面板未注入 WorkBuddy，详见状态页排障" with title "WorkBuddy Tools"' >/dev/null 2>&1 || true
+    activate_target_app
+  else
+    notify "面板已注入 · 见 WorkBuddy 右下角机器人按钮"
+    activate_target_app
+  fi
 fi
 echo "[$(date '+%F %T')] launch 完成"
 LAUNCH
@@ -145,6 +169,7 @@ plist = f'''<?xml version="1.0" encoding="UTF-8"?>
   <key>CFBundleExecutable</key><string>launch</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>LSMinimumSystemVersion</key><string>11.0</string>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -152,15 +177,14 @@ plist = f'''<?xml version="1.0" encoding="UTF-8"?>
 (app / 'Contents' / 'Info.plist').write_text(plist, encoding='utf-8')
 PY
 
-  # 图标：仓库 SVG → qlmanage 渲染 → iconset → icns（任一步失败都不阻断，落回系统默认图标）
+  # 图标：仓库 SVG → sips 渲染（原版 build-mac-dmg.sh 范式，qlmanage 在无 GUI 会话下会静默失败）→ iconset → icns
   ICON_OUT="$APP_STAGE/Contents/Resources/AppIcon.icns"
   ICONSET="$STAGE_ROOT/AppIcon.iconset"
   SVG_SRC="$DIR/scripts/assets/app-icon.svg"
-  if [ -f "$SVG_SRC" ] && command -v qlmanage >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+  if [ -f "$SVG_SRC" ] && command -v sips >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
     PNG="$STAGE_ROOT/app-icon-1024.png"
-    rm -f "$STAGE_ROOT/app-icon.svg.png"
-    qlmanage -t -s 1024 -o "$STAGE_ROOT" "$SVG_SRC" >/dev/null 2>&1 || true
-    [ -f "$STAGE_ROOT/app-icon.svg.png" ] && mv "$STAGE_ROOT/app-icon.svg.png" "$PNG" || true
+    sips -s format png "$SVG_SRC" --out "$STAGE_ROOT/app-icon-src.png" >/dev/null 2>&1 || true
+    [ -f "$STAGE_ROOT/app-icon-src.png" ] && sips -z 1024 1024 "$STAGE_ROOT/app-icon-src.png" --out "$PNG" >/dev/null 2>&1 || true
     if [ -f "$PNG" ]; then
       mkdir -p "$ICONSET"
       for sz in 16 32 64 128 256 512; do
@@ -172,6 +196,11 @@ PY
       [ -f "$ICON_OUT" ] && echo "==> 图标已生成 AppIcon.icns"
     fi
   fi
+
+  # 产物自检：静默失败会产出「双击无反应 / 灰图标 / 启动失败通知」的坏包，直接阻断
+  [ -x "$APP_STAGE/Contents/MacOS/launch" ] || { echo "✗ .app 启动器无可执行位"; exit 1; }
+  [ -f "$APP_STAGE/Contents/Resources/app/scripts/wdctl.sh" ] || { echo "✗ .app 资源目录结构错误（scripts/wdctl.sh 缺失）"; exit 1; }
+  [ -f "$ICON_OUT" ] || { echo "✗ AppIcon.icns 未生成"; exit 1; }
 
   # Applications 符号链接（拖入即装）+ dmg
   ln -sfn /Applications "$STAGE_ROOT/dmg/Applications"

@@ -59,6 +59,11 @@ function scanDir(dir, out, seen) {
     if (process.platform === 'darwin') {
       if (!e.isDirectory() || !e.name.endsWith('.app')) continue;
       if (!/workbuddy|codebuddy/i.test(e.name)) continue;
+      // 工具自身的 .app（CFBundleExecutable=launch）不是官方客户端：排除后可避免 daemon 把启动器当客户端重启
+      try {
+        const ownPlist = fs.readFileSync(path.join(full, 'Contents', 'Info.plist'), 'utf8');
+        if (/com\.hano\.workbuddytools/.test(ownPlist)) continue;
+      } catch (_) {}
       const bin = macBundleBin(full);
       if (!bin || seen.has(bin)) continue;
       seen.add(bin);

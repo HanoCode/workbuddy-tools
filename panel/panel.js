@@ -71,8 +71,16 @@ var CSS = [
 '#wd-root .pstat i{width:6px;height:6px;border-radius:50%;background:var(--wg);flex:none}',
 '#wd-root .pstat.off i{background:var(--wo)}',
 '#wd-root .hbtn{margin-left:auto;display:flex;align-items:center;gap:3px;flex:none}',
-'#wd-root .ibtn{width:26px;height:26px;border:none;background:none;border-radius:8px;color:var(--wt2);display:flex;align-items:center;justify-content:center;cursor:pointer}',
+'#wd-root .ibtn{width:26px;height:26px;border:none;background:none;border-radius:8px;color:var(--wt2);display:flex;align-items:center;justify-content:center;cursor:pointer;position:relative}',
 '#wd-root .ibtn:hover{background:var(--wfill);color:var(--wtext)}',
+'#wd-root .ibtn.spin{color:var(--wda);pointer-events:none}',
+'#wd-root .ibtn.spin svg{opacity:0}',
+'#wd-root .ibtn.spin::after{content:\'\';position:absolute;left:50%;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border:1.6px solid rgba(128,128,128,.22);border-top-color:currentColor;border-radius:50%;box-sizing:border-box;animation:wdspin .7s linear infinite}',
+'#wd-root .ibtn .ndot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--wda);box-shadow:0 0 0 1.5px var(--wfabric);display:none}',
+'#wd-root .ibtn.has-upd{color:var(--wda)}',
+'#wd-root .ibtn.has-upd .ndot{display:block}',
+'@keyframes wdspin{to{transform:rotate(360deg)}}',
+'@media (prefers-reduced-motion:reduce){#wd-root .ibtn.spin::after{animation-duration:1.6s}}',
 '#wd-root .ptabs{flex:none;display:flex;gap:1px;padding:2px;margin:9px 12px 0;background:var(--wfill);border-radius:9px}',
 '#wd-root .ptab{flex:1;display:flex;align-items:center;justify-content:center;gap:5px;padding:6px 4px;font-size:11.5px;font-weight:500;color:var(--wt2);border-radius:7px;border:none;background:none;cursor:pointer;white-space:nowrap}',
 '#wd-root .ptab svg{width:14px;height:14px;flex:none}',
@@ -201,6 +209,12 @@ var CSS = [
 '#wd-root .wdmodal .bh{display:flex;align-items:center;gap:8px;padding:12px 14px;border-bottom:1px solid var(--wline2);font-weight:600;font-size:13.5px}',
 '#wd-root .wdmodal .bb{padding:14px}',
 '#wd-root .wdmodal .bf{display:flex;justify-content:flex-end;gap:8px;padding:11px 14px;border-top:1px solid var(--wline2)}',
+'#wd-root .upd-box{font-size:12px;line-height:1.6}',
+'#wd-root .upd-cur{color:var(--wt2);margin-bottom:8px}',
+'#wd-root .upd-notes{background:var(--wsoft);border:1px solid var(--wline2);border-radius:9px;padding:9px 10px;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:11.5px;color:var(--wtext);margin-bottom:10px}',
+'#wd-root .upd-st{font-size:11.5px;color:var(--wt2)}',
+'#wd-root .upd-bar{height:4px;border-radius:99px;background:var(--wfill2);overflow:hidden;margin-top:8px;display:none}',
+'#wd-root .upd-bar i{display:block;height:100%;width:0;background:var(--wda);border-radius:99px;transition:width .25s}',
 '#wd-root .steps{display:flex;flex-direction:column;margin-top:2px}',
 '#wd-root .step{display:flex;gap:12px;position:relative;padding-bottom:15px}',
 '#wd-root .step:last-child{padding-bottom:0}',
@@ -280,6 +294,8 @@ var ICONS = {
   gear:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="9" cy="7" r="2" fill="var(--wfabric)"/><circle cx="15" cy="12" r="2" fill="var(--wfabric)"/><circle cx="10" cy="17" r="2" fill="var(--wfabric)"/></svg>',
   ext:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4.5h5.5V10M19.5 4.5l-9 9M17.5 13.5v5a2 2 0 0 1-2 2h-10a2 2 0 0 1-2-2v-10a2 2 0 0 1 2-2h5"/></svg>',
   x:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M17.5 6.5 6.5 17.5M6.5 6.5l11 11"/></svg>',
+  refresh:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.5 4.5v4.2h-4.2"/></svg>',
+  update:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.5v11.5"/><path d="m7.5 10.5 4.5 4.5 4.5-4.5"/><path d="M4.5 20h15"/></svg>',
   check:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.5 4.5 4.5L19 7"/></svg>',
   star:'<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3.5 2.6 5.3 5.9.8-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.6l5.9-.8z"/></svg>',
   plus:'<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
@@ -316,7 +332,8 @@ var TABS = [
 var state = { open:false, tab:'accounts', accounts:[], current:null, loaded:false, conn:false,
   keep:null, auto:null, growth:null, models:null, usage:null, system:null, usageDays:7,
   freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false, fqHealAt:0, fqOpen:false, viewKey:null,
-  instance:null, family:null, settings:null, instMenuOpen:false, epoch:0, license:null };
+  instance:null, family:null, settings:null, instMenuOpen:false, epoch:0, license:null,
+  refreshing:null, lastForceAt:0, update:null };
 
 /* ---------------- API ---------------- */
 function apiBase() { return state.instance ? API + '/api/i/' + state.instance : API; } // 面板路径自带前导 /，代理拼为 /api/i/<id>/api/xxx
@@ -385,6 +402,8 @@ root.innerHTML = '<style>' + CSS + '</style>' +
     '</svg></span><span class="bname">WorkBuddy Tools</span>' +
       '<button class="ichip" id="wd-inst" data-tip="客户端管理 · 切换实例管理">…' + ICONS.chev + '</button>' +
       '<span class="hbtn"><span class="pstat" id="wd-stat"><i></i><span id="wd-stat-t">连接中…</span></span>' +
+      '<button class="ibtn" id="wd-update" data-tip="检查更新">' + ICONS.update + '<span class="ndot" id="wd-update-dot"></span></button>' +
+      '<button class="ibtn" id="wd-refresh" data-tip="刷新额度与积分">' + ICONS.refresh + '</button>' +
       '<button class="ibtn" id="wd-open-console" data-tip="打开完整控制台">' + ICONS.ext + '</button>' +
       '<button class="ibtn" id="wd-close" data-tip="收起">' + ICONS.x + '</button></span></div>' +
     '<div class="ptabs" id="wd-tabs"></div>' +
@@ -407,6 +426,8 @@ tabsEl.addEventListener('click', function(e){
 });
 fab.addEventListener('click', function(){ setPanel(!state.open); });
 root.querySelector('#wd-close').addEventListener('click', function(){ setPanel(false); });
+root.querySelector('#wd-refresh').addEventListener('click', function(){ forceRefresh({ manual:true }); });
+root.querySelector('#wd-update').addEventListener('click', onUpdateClick);
 root.querySelector('#wd-open-console').addEventListener('click', function(){ api('/api/open-console', {method:'POST'}).catch(function(){}); });
 root.querySelector('#wd-inst').addEventListener('click', function(){ toggleInstMenu(); });
 loadFamily().then(updateInstChip).catch(function(){}); // 头部实例胶囊初始化
@@ -490,8 +511,9 @@ function setPanel(v) {
   detectTheme();
   if (v) {
     refresh(); renderTab();
-    // 预热健康/积分缓存（daemon 5 分钟共享缓存）；完成后刷一次卡片填充积分行
-    api('/api/health').then(function(){ if (state.open) refresh(); }).catch(function(){});
+    loadUpdateState();
+    // 打开面板自动刷新：限免额度与积分强制回源（60s 节流，避免频繁开关面板重复打官方接口）
+    if (Date.now() - (state.lastForceAt || 0) > 60000) forceRefresh();
   }
 }
 
@@ -529,6 +551,7 @@ function refresh() {
     state.current = d.current || null;
     state.loaded = true; state.conn = true;
     updateConn(true);
+    loadUpdateState();
     if (state.open) {
       // 用户正在输入（备注/签到门控等表单）时跳过本拍重绘，避免 30s 轮询清掉未保存内容
       var ae = document.activeElement;
@@ -572,6 +595,164 @@ function loadFreeQuota(force) {
     .then(function(d){ if (ep !== state.epoch) return null; state.freeQuota = d; state.freeQuotaFlight = null; return d; },
           function(e){ if (ep !== state.epoch) return null; state.freeQuotaFlight = null; state.freeQuota = { error: (e && e.message) || '加载失败' }; return state.freeQuota; });
   return state.freeQuotaFlight;
+}
+
+// 强制刷新（手动点刷新按钮 / 打开面板自动触发）：限免额度与积分均跳过 daemon 5 分钟缓存回源官方接口，
+// 完成后重绘当前 Tab。并发去重；manual=true 时给出 toast 反馈。
+function forceRefresh(opts) {
+  opts = opts || {};
+  if (state.refreshing) return state.refreshing;
+  state.lastForceAt = Date.now();
+  var btn = root.querySelector('#wd-refresh');
+  if (btn) btn.classList.add('spin');
+  var ep = state.epoch;
+  var p = Promise.all([
+    loadFreeQuota(true),
+    api('/api/health?refresh=1').catch(function(){ return null; }),
+  ]).then(function(){
+    if (ep !== state.epoch) return null;
+    return refresh();
+  }).then(function(){
+    if (ep !== state.epoch) return;
+    if (opts.manual) toast('额度与积分已刷新', true);
+  }).catch(function(e){
+    if (opts.manual) toast('刷新失败：' + ((e && e.message) || '未知错误'), false);
+  }).then(function(){
+    state.refreshing = null;
+    var b = root.querySelector('#wd-refresh');
+    if (b) b.classList.remove('spin');
+  });
+  state.refreshing = p;
+  return p;
+}
+
+/* ---------------- 在线更新（GitHub Releases 整包） ---------------- */
+function pad2(n){ return n < 10 ? '0' + n : '' + n; }
+function fmtBytes(n){
+  n = Number(n) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+  if (n >= 1024) return Math.round(n / 1024) + ' KB';
+  return n + ' B';
+}
+function fmtDate(ts){
+  if (!ts) return '';
+  var d = new Date(ts);
+  if (isNaN(d.getTime())) return '';
+  return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+}
+function loadUpdateState(){
+  var ep = state.epoch;
+  return api('/api/release/status').then(function(d){
+    if (ep !== state.epoch) return null;
+    state.update = d; updateBadge(); return d;
+  }).catch(function(){ return null; });
+}
+function updateBadge(){
+  var b = root.querySelector('#wd-update'); if (!b) return;
+  var u = state.update || {};
+  var has = u.available === true;
+  b.classList.toggle('has-upd', has);
+  b.setAttribute('data-tip', has ? ('发现新版本 v' + (u.latest || '') + '，点击更新') : '检查更新');
+}
+function onUpdateClick(){
+  var u = state.update || {};
+  if (u.available && u.latest) return openUpdateModal();
+  if (u.phase === 'downloading' || u.phase === 'applying') return openUpdateModal();
+  var btn = root.querySelector('#wd-update');
+  if (btn) btn.classList.add('spin');
+  api('/api/release/check', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
+    .then(function(r){
+      if (btn) btn.classList.remove('spin');
+      if (r && r.available) {
+        return loadUpdateState().then(function(){ updateBadge(); openUpdateModal(); });
+      }
+      toast('已是最新版本 v' + ((r && r.current) || u.current || '?') + '，未发现更新', true);
+      return loadUpdateState();
+    })
+    .catch(function(e){
+      if (btn) btn.classList.remove('spin');
+      toast(((e && e.message) || '检查更新失败'), false);
+    });
+}
+function openUpdateModal(){
+  var u = state.update || {};
+  var canApply = u.canApply !== false;
+  var notes = String(u.notes || '').trim();
+  if (notes.length > 900) notes = notes.slice(0, 900) + '…';
+  var latest = u.latest || u.targetVersion || '?';
+  var m = openModal(
+    '发现新版本 v' + esc(latest),
+    '<div class="upd-box">' +
+      '<div class="upd-cur">当前 v' + esc(u.current || '?') + ' → 最新 v' + esc(latest) +
+        (u.publishedAt ? ' · <span class="hint">' + esc(fmtDate(u.publishedAt)) + '</span>' : '') + '</div>' +
+      (notes ? '<div class="upd-notes">' + esc(notes) + '</div>' : '') +
+      '<div class="upd-st" id="wd-upd-st">' + (canApply
+        ? '点击「立即更新」：自动下载安装包并校验 SHA-256，随后替换程序并重启服务，账号与配置保留。'
+        : esc(u.applyBlock || '当前环境不支持自动更新')) + '</div>' +
+      (canApply ? '' : '<div class="hint" style="margin-top:6px">可在 GitHub Releases 手动下载：HanoCode/workbuddy-tools</div>') +
+      '<div class="upd-bar"><i></i></div>' +
+    '</div>',
+    '<button class="btn ghost" data-close-x>稍后再说</button>' +
+    (canApply ? '<button class="btn pri" id="wd-upd-go">立即更新</button>' : '')
+  );
+  m.querySelector('[data-close-x]').addEventListener('click', closeModal);
+  var go = m.querySelector('#wd-upd-go');
+  if (go) go.addEventListener('click', function(){ startUpdateApply(m, go); });
+}
+function startUpdateApply(m, go){
+  m._locked = true;
+  go.disabled = true;
+  go.textContent = '准备中…';
+  var st = m.querySelector('#wd-upd-st');
+  var bar = m.querySelector('.upd-bar');
+  var fill = m.querySelector('.upd-bar i');
+  if (bar) bar.style.display = 'block';
+  var done = false;
+  var setSt = function(html){ if (st) st.innerHTML = html; };
+  var poll = setInterval(function(){
+    api('/api/release/status').then(function(d){
+      if (done || !d) return;
+      if (d.phase === 'downloading' && d.progress) {
+        var pct = Number(d.progress.percent) || 0;
+        if (fill) fill.style.width = pct + '%';
+        go.textContent = '下载中 ' + pct + '%';
+        setSt('正在下载 v' + esc(d.progress.version || d.targetVersion || '') + '（' + esc(d.progress.asset || '') +
+          ' · ' + fmtBytes(d.progress.done) + ' / ' + fmtBytes(d.progress.total) + '）');
+      } else if (d.phase === 'applying') {
+        if (fill) fill.style.width = '100%';
+        go.textContent = '正在更新…';
+        setSt('下载校验完成，正在替换程序并重启服务，请稍候…');
+      } else if (d.phase === 'checking') {
+        setSt('正在检查最新版本…');
+      }
+    }).catch(function(){
+      if (done) return;
+      setSt('正在重启服务以完成更新，请稍候…（面板将在新版本启动后自动恢复）');
+      go.textContent = '更新中…';
+    });
+  }, 700);
+  api('/api/release/apply', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
+    .then(function(r){
+      done = true; clearInterval(poll);
+      if (r && r.applying) {
+        if (fill) fill.style.width = '100%';
+        setSt('<span class="okc">✓</span> 更新包已校验，正在替换程序并重启服务…面板会在新版本启动后自动恢复。');
+        go.textContent = '正在更新…';
+        return;
+      }
+      done = false; clearInterval(poll);
+      m._locked = false;
+      if (bar) bar.style.display = 'none';
+      go.disabled = false; go.textContent = '重试';
+      setSt('<span class="errc">✗ 更新失败：' + esc((r && r.error) || '未知错误') + '</span>');
+    })
+    .catch(function(e){
+      done = true; clearInterval(poll);
+      m._locked = false;
+      if (bar) bar.style.display = 'none';
+      go.disabled = false; go.textContent = '重试';
+      setSt('<span class="errc">✗ 更新失败：' + esc((e && e.message) || '未知错误') + '</span>');
+    });
 }
 
 /* ---------------- Tab 渲染 ---------------- */
@@ -818,7 +999,11 @@ function renderAccounts() {
         : '令牌已失效 · 点「重新登录」切换后完成登录，成功后自动入池') + '</div>';
     } else if (a.creditUnlimited || cr != null) {
       var r3 = '';
-      if (!a.creditUnlimited && a.earliestExpiry) r3 = '<span class="k">最近到期</span><span class="v num">' + esc(fmtDay(a.earliestExpiry)) + '</span>';
+      if (!a.creditUnlimited && a.earliestExpiry) {
+        var soonDays = Math.ceil((a.earliestExpiry - Date.now()) / 86400000);
+        var expTag = soonDays <= 7 ? '<span class="tag t-warn" data-tip="7 天内到期">7天内</span>' : '';
+        r3 = '<span class="k">最近到期</span><span class="v num">' + esc(fmtDay(a.earliestExpiry)) + '</span>' + expTag;
+      }
       else if (a.checkedIn && a.checkinReward != null) r3 = '<span class="k">签到奖励</span><span class="v num okc">+' + esc(String(a.checkinReward)) + '</span>';
       // 主显示与客户端「积分余额」同口径（不含个人体验版包）；含体验版时悬停说明差额
       var trial = a.trialCredits || 0;
@@ -931,7 +1116,8 @@ function renderDetail(uid) {
   // -- 积分包（先到期先用） --
   var segRows = (a.segments || []).map(function(s){
     var trialTag = s.trial ? ' <span class="tag t-gray">体验版</span>' : '';
-    return '<div class="kv"><span class="v" data-tip="' + esc(s.source) + '">' + esc(String(s.source || '资源包').slice(0, 30)) + trialTag + '</span>' +
+    var soonTag = s.expiresAt && s.expiresAt > Date.now() && s.expiresAt - Date.now() <= 7 * 86400000 ? ' <span class="tag t-warn">7天内</span>' : '';
+    return '<div class="kv"><span class="v" data-tip="' + esc(s.source) + '">' + esc(String(s.source || '资源包').slice(0, 30)) + trialTag + soonTag + '</span>' +
       '<span class="num">' + esc(String(s.remaining)) + '/' + esc(String(s.total)) + '</span>' +
       '<span class="num" style="color:var(--wt3);width:64px;text-align:right">到期 ' + esc(fmtDay(s.expiresAt) || '—') + '</span></div>';
   }).join('');
@@ -959,6 +1145,7 @@ function renderDetail(uid) {
     '<div class="kv"><span class="k">加入号池</span><span class="v num">' + esc(fmtTime(a.firstSeen)) + '</span></div>' +
     '<div class="kv"><span class="k">最近备份</span><span class="v num">' + esc(fmtTime(a.lastSeen)) + '</span></div>' +
     '<div class="kv"><span class="k">应用级凭据</span><span class="v">' + (a.hasAppAuth ? '<span class="tag t-ok">已有</span>' : '<span class="tag t-gray">缺失（切换时自动转换）</span>') + '</span></div>' +
+    '<div class="kv"><span class="k">扩展层备份</span><span class="v">' + (a.hasExtAuth ? '<span class="tag t-ok">已有</span>' : '<span class="tag t-gray">仅应用级</span>') + '</span></div>' +
     '<div class="kv"><span class="k">备注</span><span class="v"><input id="wd-d-note" value="' + esc(a.note || '') + '" placeholder="备注（仅本机 meta）"></span>' +
     '<button class="btn ghost" id="wd-d-note-save">保存</button></div>';
 
@@ -971,6 +1158,7 @@ function renderDetail(uid) {
   if (a.isCurrent && detailNeedLogin) ops += '<div class="acc"><span class="am"><b>去登录</b><span class="s">重启客户端进入登录页；登录后自动备份入池</span></span><button class="btn sm" id="wd-d-gologin" style="background:var(--wo);color:#fff;border-color:transparent;font-weight:600">去登录</button></div>';
   ops += '<div class="acc"><span class="am"><b>sticky 调度优先</b><span class="s">巡签与调度的优先账号</span></span><button class="btn ghost" id="wd-d-sticky">' + (a.sticky ? '取消' : '设为 sticky') + '</button></div>';
   ops += '<div class="acc"><span class="am"><b>' + (a.enabled === false ? '启用账号' : '停用账号') + '</b><span class="s">停用后调度器跳过该账号</span></span><button class="btn ghost" id="wd-d-enable">' + (a.enabled === false ? '启用' : '停用') + '</button></div>';
+  ops += '<div class="acc"><span class="am"><b>跳过成长任务</b><span class="s">仅跳过签到以外的成长巡收/补缺，不影响切换与签到</span></span><button class="btn ghost" id="wd-d-skiptasks">' + (a.skipTasks ? '已跳过 · 点击恢复' : '未跳过 · 点击设置') + '</button></div>';
   if (!a.isCurrent) ops += '<div class="acc"><span class="am"><b>删除账号</b><span class="s">删除本机备份与元数据，不可恢复</span></span><button class="btn ghost" id="wd-d-del" style="color:var(--wr-t)">删除</button></div>';
   ops += '</div>';
 
@@ -990,6 +1178,11 @@ function renderDetail(uid) {
   q('#wd-d-sticky').addEventListener('click', function(){
     api('/api/accounts/flags', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:uid, sticky:!a.sticky }) })
       .then(function(){ toast(!a.sticky ? '已设为 sticky' : '已取消 sticky', true); refresh(); })
+      .catch(function(e){ toast('失败：' + e.message, false); });
+  });
+  q('#wd-d-skiptasks').addEventListener('click', function(){
+    api('/api/accounts/skip-tasks', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:uid, skipTasks:a.skipTasks !== true }) })
+      .then(function(){ toast(a.skipTasks ? '已恢复成长任务' : '已跳过成长任务', true); refresh(); if (state.detailUid === uid) renderDetail(uid); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-d-enable').addEventListener('click', function(){
@@ -1315,7 +1508,7 @@ function renderUsage(){
 /* ---------------- 系统 Tab：保活 / 限流 / 休眠 / 自启 / 更新 / 维护 ---------------- */
 var SYS_PATHS = [
   '/api/capabilities?refresh=1', '/api/token/keepalive', '/api/growth/keepalive/status',
-  '/api/ratelimit?activeOnly=false', '/api/sleep-mode', '/api/autostart', '/api/update/status',
+  '/api/ratelimit?activeOnly=false', '/api/sleep-mode', '/api/autostart', '/api/update/status', '/api/release/status',
   '/api/apps', '/api/housekeeping', '/api/session/inspect', '/api/session/dirty', '/api/pins', '/api/persona',
 ];
 function loadSystem(){
@@ -1342,6 +1535,7 @@ function renderSystem(){
   var d = state.system;
   var caps = d['/api/capabilities'] || {}, tk = d['/api/token/keepalive'] || {}, ka = d['/api/growth/keepalive/status'] || {};
   var rl = d['/api/ratelimit'] || {}, sl = d['/api/sleep-mode'] || {}, au = d['/api/autostart'] || {}, up = d['/api/update/status'] || {};
+  var ru = d['/api/release/status'] || {};
   var apps = d['/api/apps'] || {}, hk = d['/api/housekeeping'] || {}, ins = d['/api/session/inspect'] || {};
   var dirty = d['/api/session/dirty'] || {}, pins = d['/api/pins'] || {}, persona = d['/api/persona'] || {};
   var capHtml = caps.items ? caps.items.map(function(i){
@@ -1383,8 +1577,9 @@ function renderSystem(){
       sysRow('防休眠', '模式 ' + (sl.mode || 'allow') + (sl.preventing ? ' · 断言生效中' : ''),
         { text: sl.preventing ? '阻止中' : '允许休眠', cls: sl.preventing ? 't-warn' : 't-ok' }, '休眠模式:' + (sl.mode === 'keep' ? '允许休眠' : '保持唤醒')) +
       sysRow('开机自启', au.label || '', { text: au.enabled ? (au.loaded ? '已加载' : '已安装') : '未开启', cls: au.enabled ? 't-ok' : '' }, '自启:' + (au.enabled ? '关闭' : '开启')) +
-      sysRow('自动更新', '当前 v' + esc(up.current || '?') + (up.feed ? ' · feed 已配置' : ' · 未配置更新源'),
-        { text: up.staged ? '待应用 v' + esc(up.staged.version) : 'v' + esc(up.current || '?'), cls: up.staged ? 't-warn' : 't-ok' }, '检查更新') +
+      sysRow('自动更新', '当前 v' + esc(ru.current || up.current || '?') + ' · GitHub Releases' + (ru.checkedAt ? ' · 检查于 ' + esc(fmtDate(ru.checkedAt)) : ''),
+        { text: ru.available ? ('发现 v' + esc(ru.latest || '?')) : (ru.checkError ? '检查失败' : '已是最新'), cls: ru.available ? 't-warn' : (ru.checkError ? 't-err' : 't-ok') },
+        ru.available ? '立即更新' : '检查更新') +
       (up.staged ? sysRow('待应用版本', 'v' + esc(up.staged.version) + ' · 应用后由 watchdog 拉起', null, '应用更新') : '') +
       (up.journal ? sysRow('更新备份', '可回滚至 v' + esc(up.journal.from || '?'), null, '回滚') : '') +
     '</div>' +
@@ -1448,7 +1643,20 @@ function sysAction(act, btn){
     var en = act.indexOf('开启') > 0;
     return run(post('/api/autostart', { enabled: en }), en ? '开机自启已开启' : '开机自启已关闭');
   }
-  if (act === '检查更新') return run(post('/api/update/check', {}), '更新检查完成');
+  if (act === '检查更新') {
+    return api('/api/release/check', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
+      .then(function(r){
+        toast(r && r.available ? ('发现新版本 v' + r.latest + '，点击头部更新图标或此处「立即更新」') : ('已是最新版本 v' + ((r && r.current) || '?')), true);
+        return loadUpdateState();
+      })
+      .then(function(){ reload(); })
+      .catch(function(e){ btn.disabled = false; toast('失败：' + (e.message || '网络错误'), false); });
+  }
+  if (act === '立即更新') {
+    return api('/api/release/status')
+      .then(function(d){ state.update = d; updateBadge(); if (d && d.available) openUpdateModal(); else toast('已是最新版本', true); })
+      .catch(function(e){ toast('失败：' + (e.message || '网络错误'), false); });
+  }
   if (act === '应用更新') {
     if (!confirm('应用已暂存的更新？应用后 daemon 将重启。')) return;
     return run(post('/api/update/apply', { confirm:true }), '更新已应用');
@@ -1674,9 +1882,14 @@ function renderSettings() {
       api('/api/config'), api('/api/family'), api('/api/status').catch(function(){ return null; }),
       api('/api/capabilities').catch(function(){ return null; }),
       api('/api/ratelimit').catch(function(){ return null; }),
-      api('/api/growth/keepalive/status').catch(function(){ return null; })
+      api('/api/growth/keepalive/status').catch(function(){ return null; }),
+      api('/api/release/status').catch(function(){ return null; })
     ])
-      .then(function(rs){ state.settings = { config: rs[0].config || {}, family: rs[1], status: rs[2], caps: rs[3], rl: rs[4], ka: rs[5] }; renderSettings(); })
+      .then(function(rs){
+        if (rs[6]) { state.update = rs[6]; updateBadge(); }
+        state.settings = { config: rs[0].config || {}, family: rs[1], status: rs[2], caps: rs[3], rl: rs[4], ka: rs[5] };
+        renderSettings();
+      })
       .catch(function(){ state.settings = { config: {}, family: null, status: null }; renderSettings(); });
     return;
   }
@@ -1718,9 +1931,23 @@ function renderSettings() {
   var familySec = '<div class="group set">' + (instRows || '<div class="hint" style="padding:10px 12px">家族状态获取失败</div>') + '</div>' +
     '<div class="hint" style="margin:6px 2px 2px">也可点面板头部的实例胶囊随时切换管理。</div>';
   // -- 关于 --
+  var ru = state.update || {};
+  var updBusy = ru.phase === 'checking' || ru.phase === 'downloading' || ru.phase === 'applying';
+  var updTag = ru.available ? '<span class="tag t-warn">发现 v' + esc(ru.latest || '?') + '</span>'
+    : (ru.checkError ? '<span class="tag t-err">检查失败</span>'
+    : (ru.checkedAt ? '<span class="tag t-ok">已是最新</span>' : ''));
+  var updLabel = ru.available ? '立即更新'
+    : (ru.phase === 'downloading' ? '下载中…' : (ru.phase === 'applying' ? '更新中…' : (ru.phase === 'checking' ? '检查中…' : '检查更新')));
+  var updHint = ru.available
+    ? '发现新版本 v' + esc(ru.latest || '?') + (ru.publishedAt ? '（' + esc(fmtDate(ru.publishedAt)) + ' 发布）' : '') + '，点击「立即更新」自动下载、校验并替换程序。'
+    : (ru.checkError ? '上次检查失败：' + esc(String(ru.checkError).slice(0, 80))
+      : (ru.checkedAt ? '最近检查于 ' + esc(fmtDate(ru.checkedAt)) + ' · 当前已是最新版本' : '尚未检测更新，点击「检查更新」获取最新版本'));
   var about = '<div class="group"><div style="padding:10px 12px;font-size:12px;color:var(--wt2);display:flex;flex-direction:column;gap:5px">' +
     '<div style="display:flex;justify-content:space-between"><span>程序</span><b>WorkBuddy Tools</b></div>' +
-    '<div style="display:flex;justify-content:space-between"><span>版本</span><b class="num">' + VERSION + '</b></div>' +
+    '<div style="display:flex;justify-content:space-between;align-items:center"><span>版本</span>' +
+      '<span style="display:flex;align-items:center;gap:6px"><b class="num">' + VERSION + '</b>' + updTag +
+      '<button class="btn ghost sm" id="wd-about-update"' + (updBusy ? ' disabled' : '') + '>' + updLabel + '</button></span></div>' +
+    '<div class="hint">' + updHint + '</div>' +
     '<div style="display:flex;justify-content:space-between"><span>许可</span><b>AGPL-3.0 · 与官方无隶属</b></div>' +
     '<div class="hint">账号与配置全部在本机；不提供批量注册，多账号请使用自己合法持有的账号。</div></div></div>';
   // -- 系统状态（能力自检降级提示 / 限流解封 / 今日活跃保活） --
@@ -1782,6 +2009,26 @@ function renderSettings() {
     '<div class="sh" style="margin:13px 2px 8px">关于</div>' + about;
 
   var q = function(sel){ return bodyEl.querySelector(sel); };
+  var aboutUpd = q('#wd-about-update');
+  if (aboutUpd) aboutUpd.addEventListener('click', function(){
+    var u = state.update || {};
+    if (u.available || u.phase === 'downloading' || u.phase === 'applying') return openUpdateModal();
+    if (u.phase === 'checking') return;
+    var btn = this;
+    btn.disabled = true; btn.textContent = '检查中…';
+    api('/api/release/check', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
+      .then(function(r){ return loadUpdateState().then(function(){ return r; }); })
+      .then(function(r){
+        if (state.tab !== 'settings') return;
+        renderSettings();
+        if (r && r.available) { toast('发现新版本 v' + r.latest, true); openUpdateModal(); }
+        else toast('已是最新版本 v' + ((r && r.current) || u.current || '?'), true);
+      })
+      .catch(function(e){
+        btn.disabled = false; btn.textContent = '检查更新';
+        toast('检查更新失败：' + ((e && e.message) || '网络错误'), false);
+      });
+  });
   q('#wd-s-auto').addEventListener('click', function(){
     if (!cfg.autoCheckin && licLocked()) { licNudge('自动签到'); return; }
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoCheckin: !cfg.autoCheckin }) })
@@ -2533,7 +2780,7 @@ function oauthFlow() {
   var m = openModal('登录新账号',
     '<div class="hint" style="margin-bottom:12px">系统浏览器将打开官方授权页；完成登录后账号自动加入号池——<b>不会退出当前登录</b>。</div>' +
     '<div id="wd-oauth-st" class="hint">准备中…</div>',
-    '<span class="hint" style="margin-right:auto">轮询授权结果（最长 5 分钟）</span>' +
+    '<span class="hint" style="margin-right:auto">轮询授权结果（最长 15 分钟）</span>' +
     '<button class="btn" data-x>关闭</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
   var st = m.querySelector('#wd-oauth-st');
@@ -2541,10 +2788,11 @@ function oauthFlow() {
     st.innerHTML = '已打开系统浏览器完成授权：<br><span class="mono" style="word-break:break-all">' + esc(r.authUrl) + '</span>' +
       '<div style="margin-top:8px"><span class="spin"></span> 等待授权结果…</div>';
     var t0 = Date.now();
+    var deadline = (r && r.expiresAt) ? r.expiresAt : (t0 + 900000);
     var timer = setInterval(function(){
       if (!document.body.contains(m)) { clearInterval(timer); return; }
       api('/api/oauth/poll?loginId=' + encodeURIComponent(r.loginId)).then(function(p){
-        if (p.status === 'pending' && Date.now() - t0 < 300000) return;
+        if (p.status === 'pending' && Date.now() < deadline) return;
         clearInterval(timer);
         if (p.status === 'success') {
           st.innerHTML = '<span class="okc" style="font-weight:600">✓ 登录成功：' + esc(p.account.nickname) + '</span> · 已加入号池';
@@ -2558,7 +2806,7 @@ function oauthFlow() {
         } else if (p.status === 'expired') {
           st.innerHTML = '<span class="errc">✗ 授权超时，请重试</span>';
         } else {
-          st.innerHTML = '<span class="errc">✗ 授权等待超时（5 分钟），请关闭后重试</span>'; // pending 撞上时限：明确报错而非永久转圈
+          st.innerHTML = '<span class="errc">✗ 授权等待超时（15 分钟），请关闭后重试</span>'; // pending 撞上时限：明确报错而非永久转圈
         }
       }).catch(function(e){ clearInterval(timer); st.innerHTML = '<span class="errc">✗ 轮询失败：' + esc(e.message || '未知错误') + '</span>'; });
     }, 1500);

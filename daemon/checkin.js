@@ -13,13 +13,15 @@ const STATE_FILE = path.join(DATA_DIR, 'checkin-state.json');
 const INACTIVE_MESSAGE = /未开启|未开始|未开放|已过期|无.*活动|活动.*(?:结束|关闭|暂停)/i;
 const ALREADY_MESSAGE = /已签到|已领取|已经.*(?:签到|领取)|重复签到|already\s*(?:checked[- ]?in|claimed)|already/i;
 
-function classify({ httpOk, code, message }) {
+function classify({ httpOk, code, message, http }) {
   const normalizedCode = Number.isFinite(Number(code)) && code !== '' && code !== null ? Number(code) : null;
   const text = String(message || '');
   const inactive = INACTIVE_MESSAGE.test(text);
   const already = normalizedCode === 10001 && !inactive && ALREADY_MESSAGE.test(text);
   const ok = !inactive && ((normalizedCode === 0 && !!httpOk) || already);
-  return { ok, already, inactive, code: normalizedCode, message: text };
+  // 瞬时软失败：HTTP 429 / code 429 / 500+「稍后重试」——不记入实质失败，下轮自动补签
+  const softRetry = normalizedCode === 429 || http === 429 || (normalizedCode === 500 && /稍后重试|稍后再试|请稍后|try again later/i.test(text));
+  return { ok, already, inactive, softRetry, code: normalizedCode, message: text };
 }
 
 function stateRead() { return readJson(STATE_FILE, {}) || {}; }
@@ -34,6 +36,18 @@ function stateSave(uid, entry) {
   const s = stateRead();
   s[uid] = Object.assign({ date: todayKey(), at: nowStr() }, entry);
   atomicWrite(STATE_FILE, JSON.stringify(s, null, 2), 0o600);
+}
+// 新凭据入池（OAuth 重登 / 官方客户端重登）后清掉当天失败记录：
+// /api/accounts 会优先用 checkin 的 401 失败判「令牌失效」，残留会盖过新令牌的健康态。
+// 已成功（ok:true）的记录保留，避免重复签到。
+function invalidate(uid) {
+  if (!uid) return;
+  const s = stateRead();
+  const e = s[uid];
+  if (e && e.date === todayKey() && !e.ok) {
+    delete s[uid];
+    atomicWrite(STATE_FILE, JSON.stringify(s, null, 2), 0o600);
+  }
 }
 
 async function checkinUidInner(uid) {
@@ -63,7 +77,19 @@ async function checkinUidInner(uid) {
       let j = null; try { j = await r.json(); } catch (_) {}
       const code = j && j.code;
       const msg = String((j && j.msg) || (j && j.message) || '');
-      const cls = classify({ httpOk: r.ok, code, message: msg });
+      const cls = classify({ httpOk: r.ok, code, message: msg, http: r.status });
+      if (cls.softRetry) {
+        // 429「请求处理中」先回查签到状态，避免把已到账的签到误判为失败
+        const v = await require('./verify.js').verifyCheckinAfterClaim(uid);
+        if (v.status === 'CLAIMED' || v.status === 'ALREADY') {
+          stateSave(uid, { ok: true, verified: true, status: v.status, evidence: v.evidence });
+          return { uid, ok: true, verified: true, status: v.status, reason: '软重试回读已签到' };
+        }
+        const reason = `签到请求处理中（${r.status} ${cls.code ?? ''} ${msg}），下轮补签`.slice(0, 160);
+        stateSave(uid, { ok: false, verified: false, status: 'PENDING', pending: true, reason });
+        log('checkin', `签到待补签 uid=${uid.slice(0, 8)}… ${reason}`);
+        return { uid, ok: false, pending: true, status: 'PENDING', reason };
+      }
       if (cls.ok && !cls.already) {
         const reward = j.data && (j.data.credit ?? j.data.reward ?? j.data.increaseCredit);
         // 服务端回读确认：不把 HTTP 200 直接当签到到账
@@ -112,4 +138,4 @@ async function checkinAll(ids) {
   return out;
 }
 
-module.exports = { checkinUid, checkinAll, stateFor };
+module.exports = { checkinUid, checkinAll, stateFor, invalidate, classify };

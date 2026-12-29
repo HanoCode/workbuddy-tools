@@ -11,9 +11,9 @@ const { log, sleep } = require('../core.js');
 const PANEL_FILE = path.join(__dirname, '..', '..', 'panel', 'panel.js');
 const API_RE = /\/auth|\/token|login|realms/i; // 登录/令牌类请求特征（只看 URL，不读请求体）
 
-// 官方开发模式会常驻显示性能浮层（CPU / Memory / FPS）。它由渲染层 isDev 触发，而
-// isDev = NODE_ENV === 'development'——与 CDP 端口不被剥离是同一个开关，无法只留其一。
-// 这里只注入一条隐藏样式：不改官方逻辑、不动桥接对象，浮层节点仍由官方 React 管理
+// 若用户自行以官方开发模式（NODE_ENV=development）启动客户端，渲染层会常驻性能浮层
+// （CPU / Memory / FPS）。本工具 macOS 走 open -a 不带 NODE_ENV，正常不会出现该浮层；
+// 这里仍注入一条隐藏样式作为兼容兜底：不改官方逻辑、不动桥接对象，浮层节点仍由官方 React 管理
 // （CSS 隐藏不会与 React 的挂载/卸载冲突）。两个选择器互为兜底，防官方改名后静默失效。
 const PERF_HIDE = `(() => {
   const add = () => {
@@ -41,8 +41,11 @@ class CdpChannel {
     this.pending = new Map(); // id → {resolve,reject}
     this.connected = false;
     this.injected = false;
+    this.endpointReachable = false;
     this.targetUrl = '';
     this.stopped = false;
+    this.reconnectTimer = null;
+    this.epoch = 0; // 每次 stop/forceReconnect 递增：陈旧 WS 的 onclose 与旧 start 循环一律失效
   }
 
   log(m) { log('cdp', m); }
@@ -50,19 +53,20 @@ class CdpChannel {
   async probe() {
     try {
       const r = await fetch(`http://127.0.0.1:${this.port}/json/list`, { signal: AbortSignal.timeout(1500) });
+      this.endpointReachable = true;
       const list = await r.json();
       // 选主页面：file:// 且路径含 WorkBuddy(.app| AI.app)；设置窗口/工具窗口降权
       const score = (t) => {
         const url = String(t.url || '');
         const title = String(t.title || '');
-        if (!/WorkBuddy( AI)?\.app/i.test(url) && !/^WorkBuddy/i.test(title)) return -1;
+        if (!/(?:WorkBuddy(?: AI)?|CodeBuddy(?: CN)?)\.app/i.test(url) && !/^(?:WorkBuddy|CodeBuddy)/i.test(title)) return -1;
         if (/windowAppId=settings|windowKind=settings|utility/i.test(url)) return 5;
         return 10;
       };
       const candidates = list.filter((t) => t.type === 'page').map((t) => ({ t, s: score(t) })).filter((x) => x.s >= 0);
       candidates.sort((a, b) => b.s - a.s);
       return candidates.length ? candidates[0].t : null;
-    } catch (_) { return null; }
+    } catch (_) { this.endpointReachable = false; return null; }
   }
 
   send(method, params = {}, sessionId) {
@@ -91,17 +95,22 @@ class CdpChannel {
   }
 
   async connect(target) {
+    const epoch = this.epoch;
+    const ws = new WebSocket(target.webSocketDebuggerUrl);
     this.targetUrl = target.url || '';
-    this.ws = new WebSocket(target.webSocketDebuggerUrl);
+    this.ws = ws;
     await new Promise((resolve, reject) => {
-      this.ws.onopen = resolve;
-      this.ws.onerror = (e) => reject(new Error('WS 错误'));
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error('WS 错误'));
       setTimeout(() => reject(new Error('WS 连接超时')), 8000);
     });
-    this.ws.onmessage = (ev) => this.onMessage(String(ev.data));
-    this.ws.onclose = () => {
+    // 连接期间被 forceReconnect/stop 取代：丢弃过期 WS，避免与新一轮循环并存
+    if (this.stopped || this.epoch !== epoch || this.ws !== ws) { try { ws.close(); } catch (_) {} return; }
+    ws.onmessage = (ev) => this.onMessage(String(ev.data));
+    ws.onclose = () => {
+      if (this.ws !== ws) return; // 陈旧 WS 关闭不触发重连
       this.connected = false; this.injected = false; this.ws = null;
-      if (!this.stopped) { this.log('连接断开，5 秒后重连'); setTimeout(() => this.start(), 5000); }
+      if (!this.stopped) { this.log('连接断开，5 秒后重连'); this.scheduleReconnect(5000, epoch); }
     };
     this.connected = true;
     await this.send('Page.enable');
@@ -257,13 +266,19 @@ class CdpChannel {
     return this.captureWebappUid(expectedUid, { reload: true });
   }
 
-  // 强制重连（客户端重启后旧 WS 已死，状态需清零并重新探测连接 + 注入）
+  // 重连定时器去重：保证任意时刻最多一条 probe/connect 循环
+  scheduleReconnect(delay, epoch) {
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    const expected = epoch === undefined ? this.epoch : epoch;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
+      if (!this.stopped && this.epoch === expected) this.start(expected);
+    }, delay);
+  }
+
+  // 强制重连（客户端重启后旧 WS 已死）：先 stop 阻塞旧循环，再起唯一新循环
   forceReconnect() {
-    this.connected = false;
-    this.injected = false;
-    try { this.ws && this.ws.close(); } catch (_) {}
-    this.ws = null;
-    this.stopped = false;
+    this.stop();
     this.start();
   }
 
@@ -276,20 +291,31 @@ class CdpChannel {
     return this.connected && this.injected;
   }
 
-  async start() {
+  async start(epoch = this.epoch) {
     this.stopped = false;
+    this.epoch = epoch;
     for (;;) {
-      if (this.stopped) return;
+      if (this.stopped || this.epoch !== epoch) return;
       const target = await this.probe();
+      if (this.stopped || this.epoch !== epoch) return;
       if (target) {
         try { await this.connect(target); return; }
         catch (e) { this.log(`连接失败: ${e.message}`); }
       }
+      if (this.stopped || this.epoch !== epoch) return;
       await sleep(3000);
     }
   }
 
-  stop() { this.stopped = true; try { this.ws && this.ws.close(); } catch (_) {} }
+  stop() {
+    this.stopped = true;
+    this.epoch++;
+    if (this.reconnectTimer) { clearTimeout(this.reconnectTimer); this.reconnectTimer = null; }
+    const ws = this.ws;
+    this.ws = null;
+    this.connected = false; this.injected = false;
+    try { ws && ws.close(); } catch (_) {}
+  }
 }
 
 module.exports = { CdpChannel };

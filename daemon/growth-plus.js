@@ -46,15 +46,16 @@ async function reportActivity(uid) {
 }
 
 // 活动页达标任务扫描 + 领取 + claimed_at 回读
-async function sweepActivityTasks(uid, { campaignCodes = [], limit = 20 } = {}) {
+async function sweepActivityTasks(uid, { campaignCodes = [], limit = 20, taskFilter } = {}) {
   const out = { uid, scanned: 0, claimed: 0, verified: 0, errors: [] };
+  const allow = typeof taskFilter === 'function' ? taskFilter : () => true;
   const r = await adapter.officialJson({ uid, endpoint: 'activityTasks' });
   if (r.authFailed) return { ...out, ok: false, status: 'AUTH_EXPIRED', error: r.error };
   if (!r.ok) return { ...out, ok: false, status: 'UNVERIFIED', error: r.error };
   const items = parseActivityTasks(r.data);
   out.scanned = items.length;
   const codes = Array.isArray(campaignCodes) ? campaignCodes.filter((c) => /^[A-Za-z0-9_-]{1,64}$/.test(String(c))).map(String) : [];
-  const todo = items.filter((t) => t.claimable && (!codes.length || codes.includes(t.activityCode))).slice(0, limit);
+  const todo = items.filter((t) => t.claimable && (!codes.length || codes.includes(t.activityCode)) && allow(t.code, 'activity')).slice(0, limit);
   for (const t of todo) {
     const c = await adapter.officialJson({
       uid, endpoint: 'activityTaskClaim', method: 'POST', body: {},
@@ -77,7 +78,8 @@ async function sweepActivityTasks(uid, { campaignCodes = [], limit = 20 } = {}) 
 }
 
 // 断签补签：有补签卡且今日 streak=0 时补昨天（最多一天）
-async function makeupIfNeeded(uid) {
+async function makeupIfNeeded(uid, { taskFilter } = {}) {
+  if (typeof taskFilter === 'function' && !taskFilter('makeup', 'makeup')) return { uid, ok: true, skipped: true, reason: '已被任务策略排除' };
   const st = await adapter.officialJson({ uid, endpoint: 'streak' });
   if (!st.ok) return { uid, ok: false, status: st.authFailed ? 'AUTH_EXPIRED' : 'UNVERIFIED', error: st.error };
   const d = st.data || {};
@@ -122,11 +124,11 @@ async function nightOwl(uid, { force = false, model } = {}) {
 }
 
 // 组合补缺巡收（供调度器可选启用；默认仅活动任务与补签，不含高消耗活跃/夜猫子）
-async function sweepAll(uid, { activityTasks = true, makeup = true, activityReport = false, night = false, campaignCodes = [] } = {}) {
+async function sweepAll(uid, { activityTasks = true, makeup = true, activityReport = false, night = false, campaignCodes = [], taskFilter } = {}) {
   const out = await withUidLock(uid, async () => {
     const o = { uid, ok: true, steps: {} };
-    if (activityTasks) o.steps.activityTasks = await sweepActivityTasks(uid, { campaignCodes });
-    if (makeup) o.steps.makeup = await makeupIfNeeded(uid);
+    if (activityTasks) o.steps.activityTasks = await sweepActivityTasks(uid, { campaignCodes, taskFilter });
+    if (makeup) o.steps.makeup = await makeupIfNeeded(uid, { taskFilter });
     if (activityReport) o.steps.activityReport = await reportActivity(uid);
     return o;
   });

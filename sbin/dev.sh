@@ -23,12 +23,13 @@ fi
 echo "[dev] profile=$PROFILE api=$WBSWITCH_PORT cdp=$WBSWITCH_CDP_PORT data=$WD_DATA_DIR"
 
 if [ "$NO_CLIENT" != "--no-client" ] && ! curl -sf --max-time 1 "http://127.0.0.1:$WBSWITCH_CDP_PORT/json/version" >/dev/null 2>&1; then
-  echo "[dev] 拉起客户端（NODE_ENV=development → CDP 开放）…"
+  echo "[dev] 拉起客户端（调试端口 $WBSWITCH_CDP_PORT）…"
   # 杀掉残留的旧客户端（按可执行文件路径精确匹配；原写法展开成 MacOS/Contents/MacOS/Electron 永远匹配不到）
   pkill -f "$APP_BIN" 2>/dev/null || true
   sleep 1
-  NODE_ENV=development WORKBUDDY_REMOTE_DEBUGGING_PORT="$WBSWITCH_CDP_PORT" \
-    nohup "$APP_BIN" "--remote-debugging-port=$WBSWITCH_CDP_PORT" >/dev/null 2>&1 &
+  # 对齐原版 launcher：LaunchServices 持有目标 app 身份，仅传 --remote-debugging-port
+  TARGET_APP_BUNDLE="${APP_BIN%/Contents/MacOS/*}"
+  /usr/bin/open -a "$TARGET_APP_BUNDLE" --args "--remote-debugging-port=$WBSWITCH_CDP_PORT"
 fi
 
 echo "[dev] daemon 前台运行（node --watch，改动 daemon/panel 自动重启；Ctrl+C 退出并重启 WorkBuddy 普通模式）"

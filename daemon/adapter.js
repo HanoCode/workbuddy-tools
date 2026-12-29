@@ -62,8 +62,26 @@ const ENDPOINTS = {
 };
 
 const DEFAULT_HOST = 'https://www.codebuddy.cn';
-// 官方产品配置接口校验 UA，缺失会返回 12403
-const CLIENT_UA = { 'User-Agent': `WorkBuddy/${process.env.WD_WB_VERSION || '5.14.1'}`, 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy', 'X-Product': 'WorkBuddy' };
+// 官方产品配置接口校验 UA，缺失会返回 12403。
+// 版本动态读取已安装客户端 Info.plist：官方更新后自动跟随，避免硬编码版本过期。
+function clientVersion() {
+  if (process.argv.includes('--wd-key-print')) return '5.14.2'; // 取钥子进程不做应用扫描
+  if (process.env.WD_WB_VERSION) return String(process.env.WD_WB_VERSION);
+  try {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    // 优先当前生效的官方客户端（WD_APP_BIN / workbuddy-target.json / 推荐路径），再回退其余候选
+    const bins = [require('./client.js').appBinFor(), ...require('./appdiscover.js').allBins()].filter(Boolean);
+    for (const bin of bins) {
+      const app = String(bin).split('/Contents/MacOS/')[0];
+      const plist = fs.readFileSync(path.join(app, 'Contents', 'Info.plist'), 'utf8');
+      const m = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/);
+      if (m) return m[1].trim();
+    }
+  } catch (_) {}
+  return '5.14.2';
+}
+const CLIENT_UA = { 'User-Agent': `WorkBuddy/${clientVersion()}`, 'X-IDE-Type': 'WorkBuddy', 'X-IDE-Name': 'WorkBuddy', 'X-Product': 'WorkBuddy' };
 const RATE_LIMIT_CODES = new Set([6000, 6004]);
 
 // 端点模板 {code} 展开
@@ -140,7 +158,8 @@ async function officialJson(opts = {}) {
         reportRateLimit(opts.uid, j, ep);
         return { ok: false, error: msg || ('限流 code=' + code), code, http: r.status, endpoint: ep, rateLimited: true };
       }
-      if (r.status === 401 || code === 401 || /令牌|token.*(失效|过期|无效)|未登录|未授权/i.test(msg)) {
+      // 与 health.js 同口径：裸「令牌/token」或业务「未授权」不判失效，避免误标健康态与自动切号
+      if (r.status === 401 || code === 401 || /令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(msg)) {
         return { ok: false, error: '令牌失效', code: 'auth_failed', http: r.status, endpoint: ep, authFailed: true };
       }
       if (r.ok && (code === 0 || code === null || code === 200)) {

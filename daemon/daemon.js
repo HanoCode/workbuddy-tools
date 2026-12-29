@@ -17,6 +17,7 @@ const authstate = require('./authstate.js');
 const sessionKeep = require('./session-keep.js');
 const memoryKeep = require('./memory-keep.js');
 const health = require('./health.js');
+const keyring = require('./keyring.js');
 const growth = require('./growth.js');
 const scheduler = require('./scheduler.js');
 const family = require('./family.js');
@@ -36,8 +37,11 @@ const ratelimit = require('./ratelimit.js');
 const sleep = require('./sleep.js');
 const autostart = require('./autostart.js');
 const updater = require('./updater.js');
+const releaseUpdater = require('./release-updater.js');
 const appdiscover = require('./appdiscover.js');
 const { bootEnsureClient } = require('./boot-client.js');
+const clientDebug = require('./client-debug-state.js');
+const { runningCached: clientRunningCached } = require('./client.js');
 const groups = require('./groups.js');
 const trash = require('./trash.js');
 const configPack = require('./config-pack.js');
@@ -231,7 +235,12 @@ globalThis.WD_TOKEN = TOKEN;
 let backupTimer = null;
 function scheduleBackup(why) {
   if (backupTimer) return;
-  backupTimer = setTimeout(() => { backupTimer = null; pool.backupCurrent(why); }, 1500);
+  backupTimer = setTimeout(() => {
+    backupTimer = null;
+    const r = pool.backupCurrent(why);
+    // 新登录写入备份后，立即清掉旧令牌内存缓存、健康巡检缓存与当天签到失败记录（否则重登仍显示失效）
+    if (r && r.uid) { keyring.invalidateMem(r.uid); health.invalidate(r.uid); checkin.invalidate(r.uid); }
+  }, 1500);
 }
 pool.backupCurrent('boot');
 pool.startWatching(scheduleBackup);
@@ -322,7 +331,12 @@ const handlers = {
       version: VERSION,
       now: Date.now(),
       cdp: { connected: cdp.connected, injected: cdp.injected, port: CDP_PORT, target: cdp.targetUrl.slice(0, 80) },
-      client: bootClientState ? { action: bootClientState.action, at: bootClientState.at, error: bootClientState.error || undefined } : null,
+      client: {
+        ...(bootClientState ? { action: bootClientState.action, at: bootClientState.at, error: bootClientState.error || undefined } : {}),
+        running: clientRunningCached(),
+        cdpReachable: cdp.connected || cdp.endpointReachable,
+        ...clientDebug.snapshot(),
+      },
       current: current ? { uid: current.uid, nickname: current.nickname } : null,
       accounts: pool.listAccounts().length,
     };
@@ -334,7 +348,7 @@ const handlers = {
       const h = health.peekHealth(a.uid);
       let healthStatus = 'ok';
       if (a.missing) healthStatus = 'no_backup';
-      else if (st && !st.ok && /401|expired|令牌|token/i.test(st.reason || '')) healthStatus = 'auth_failed';
+      else if (st && !st.ok && /401|令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(st.reason || '')) healthStatus = 'auth_failed';
       else if (h && (h.status === 'auth_failed' || h.expired)) healthStatus = 'auth_failed';
       else if (h && h.ok === false && h.status === 'error') healthStatus = 'unknown';
       const credits = h && typeof h.credits === 'number' ? h.credits : null;
@@ -400,7 +414,7 @@ const handlers = {
         checkinFailed: !!(st && !st.ok),
         credits: h && typeof h.credits === 'number' ? h.credits : null,
         creditUnlimited: h ? h.creditUnlimited === true : false,
-        status: a.missing ? '缺失' : !h ? '待查' : (h.ok === false ? (h.status === 'auth_failed' ? '令牌失效' : '待查') : '健康'),
+        status: a.missing ? '缺失' : (a.hasAppAuth && !a.hasExtAuth) ? '仅应用级' : !h ? '待查' : (h.ok === false ? (h.status === 'auth_failed' ? '令牌失效' : '待查') : '健康'),
       };
     });
     const sch = scheduler.status();
@@ -414,6 +428,7 @@ const handlers = {
       accounts,
       scheduler: { enabled: sch.enabled, lastRun: sch.lastRun, todayOk: sch.today.ok, todayTotal: sch.today.total, tickMinutes: sch.tickMinutes },
       keep: { lineage: sessionKeep.lineageCount(), history: sessionKeep.historyRead().slice(0, 5) },
+      clientDebug: { running: clientRunningCached(), cdpReachable: cdp.connected || cdp.endpointReachable, ...clientDebug.snapshot() },
     };
   },
   flags(id, patch) { return pool.setAccountFlags(id, patch); },
@@ -422,10 +437,11 @@ const handlers = {
   async inject() { return cdp.inject('api'); },
 
   // ---- 健康巡检 / 积分 / 成长（0.1.0 后续里程碑） ----
-  async health(id) {
-    if (id) return { ok: true, ...(await health.checkUid(String(id))) };
+  async health(id, patch) {
+    const force = !!(patch && patch.refresh);
+    if (id) return { ok: true, ...(await health.checkUid(String(id), { force })) };
     const uids = pool.listAccounts().filter((a) => a.enabled && !a.missing).map((a) => a.uid);
-    return { ok: true, results: await health.checkAll(uids) };
+    return { ok: true, results: await health.checkAll(uids, { force }) };
   },
   // ---- 成长领奖（任务领取 / 档位兑换 / 补签卡） ----
   async growthClaim(patch) {
@@ -489,10 +505,10 @@ const handlers = {
   configGet() { return { ok: true, config: scheduler.loadConfig() }; },
   configSet(patch) {
     const allowed = ['autoCheckin', 'tickMinutes', 'keepLimit', 'checkinAfter', 'autoSwitch', 'autoSwitchCooldownSec', 'autoRewardsSweep', 'autoTokenRefresh', 'tokenRefreshHours', 'autoKeepalive', 'repairDirs', 'autoVendorKeepalive',
-      'selectStrategy', 'creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin', 'scheduleTimes', 'excludeUids', 'activeGroup', 'autoGrowthPlus', 'autoNightOwl', 'campaignCodes'];
+      'selectStrategy', 'creditFloor', 'expiringSoonHours', 'idleWeightPerHour', 'idleWeightMax', 'cooldownSec', 'scheduleJitterMin', 'scheduleTimes', 'excludeUids', 'activeGroup', 'autoGrowthPlus', 'autoNightOwl', 'campaignCodes', 'roundBudgetSec', 'allowTasks', 'skipTasks'];
     const p = {};
     for (const k of allowed) if (patch && k in patch) p[k] = patch[k];
-    for (const k of ['scheduleTimes', 'excludeUids', 'campaignCodes']) {
+    for (const k of ['scheduleTimes', 'excludeUids', 'campaignCodes', 'allowTasks', 'skipTasks']) {
       if (k in p) {
         if (!Array.isArray(p[k])) { delete p[k]; continue; } // 非数组：拒绝该键（保留旧值），不再静默清空
         p[k] = p[k].map(String).slice(0, 50)
@@ -602,6 +618,19 @@ const handlers = {
     for (let i = 0; i < 40; i++) { await new Promise((r) => setTimeout(r, 500)); if (cdp.connected && cdp.injected) break; }
     return { ok: true, note: '客户端已重启；若该账号令牌失效将出现登录页，完成登录后会自动备份入池' };
   },
+  // 运行期一键恢复（官方自动更新后客户端丢失 --remote-debugging-port）：不静默重启，用户显式触发。
+  // 客户端没在跑也照常执行：restartClient 的 quit 对未运行客户端是 no-op，随后直接带参拉起——
+  // 此前对 not-running 直接拒绝（ok:false→HTTP 400），导致 wdctl 恢复分支兜底不可达时
+  // 「客户端已退出」场景永远无法把客户端拉回来（v0.4.4 双击注入失败即此因）。
+  async clientRelaunch() {
+    const { restartClient } = require('./client.js');
+    await restartClient({ appBin: process.env.WD_APP_BIN, cdpPort: CDP_PORT, log: (m) => log('client', m) });
+    clientDebug.reset((m) => log('cdp', m));
+    cdp.forceReconnect();
+    await cdp.waitInjected(60000);
+    log('cdp', '一键恢复：客户端已以调试模式重启，等待注入');
+    return { ok: true, connected: cdp.connected, injected: cdp.injected, note: '客户端已以调试模式重启，面板注入恢复中' };
+  },
 
   // ---- 号池加密导出/导入 ----
   exportPool(patch) { return transfer.exportPool((patch || {}).passphrase); },
@@ -671,6 +700,18 @@ const handlers = {
   },
   async usageSync(patch) { return usage.syncCredits({ days: Number((patch || {}).days) || 7, uids: (patch || {}).uids }); },
 
+  // ---- 积分到期分桶 / 收支总账 / 官方端点哨兵 / 账号级任务开关 ----
+  creditsExpiry(params) { return require('./expiry.js').buckets(pool.listAccounts(), { days: (params || {}).days || 7 }); },
+  creditLedger(params) { const p = params || {}; return require('./credit-ledger.js').report({ uid: p.uid || undefined, days: p.days, limit: p.limit }); },
+  upstreamWatchStatus() { return require('./upstream-watch.js').status(); },
+  async upstreamWatchRun() { return require('./upstream-watch.js').probe({ force: true }); },
+  accountsSetSkipTasks(patch) {
+    const j = patch || {};
+    const uid = String(j.id || j.uid || '');
+    if (!pool.listAccounts().some((a) => a.uid === uid)) return { ok: false, error: '账号不存在' };
+    return pool.setAccountFlags(uid, { skipTasks: j.skipTasks === true });
+  },
+
   // ---- 会话分支 / 冲突修复 / 目录修复 / 脏索引 / 置顶 ----
   sessionAnchors(id) { return sessionFork.listAnchors(String(id || '')); },
   sessionFork(patch) { const j = patch || {}; return sessionFork.forkSession(String(j.id || ''), j.until); },
@@ -729,6 +770,25 @@ const handlers = {
     return updater.rollback();
   },
   updaterConfig(patch) { return updater.setConfig(patch || {}); },
+
+  // ---- GitHub Releases 在线更新（整包 .app / dmg / zip）----
+  releaseStatus() { return releaseUpdater.status(); },
+  async releaseCheck() { return releaseUpdater.check({ force: true }); },
+  async releaseApply() {
+    const r = await releaseUpdater.apply();
+    if (r && r.ok && r.applying) {
+      // 先把响应写回面板，再退出让外部脚本等停、备份、替换并启动新版本
+      log('updater', `开始应用 v${r.version}（${r.asset}），daemon 即将退出以执行替换`);
+      setTimeout(() => {
+        try { sleep.shutdown(); } catch (_) {}
+        try { cdp.stop(); } catch (_) {}
+        try { server.close(); } catch (_) {}
+        releaseInstanceLock();
+        process.exit(0);
+      }, 1500);
+    }
+    return r;
+  },
   discoveredApps() { return { ok: true, apps: appdiscover.discoverApps(), targets: appdiscover.readTargets() }; },
   setAppTarget(patch) { const j = patch || {}; return appdiscover.setTarget(String(j.profile || ''), String(j.bin || '')); },
 
@@ -843,11 +903,24 @@ server.listen({ host: '127.0.0.1', port: PORT }, () => {
       log('boot', `启动引导异常: ${e.message}`);
     });
   cdp.start();
+  // 运行期调试端口丢失检测（官方自动更新后自重启会丢 --remote-debugging-port）：
+  // 只检测并暴露 needsDebugRelaunch，恢复由用户在 /console 一键触发，不静默杀进程。
+  setInterval(() => {
+    try {
+      clientDebug.update({
+        cdpConnected: cdp.connected,
+        cdpReachable: cdp.connected || cdp.endpointReachable,
+        clientRunning: clientRunningCached(),
+      }, (m) => log('cdp', m));
+    } catch (_) {}
+  }, 3000);
 });
 server.on('error', (e) => { log('boot', `端口监听失败: ${e.message}`); process.exit(1); });
 
 // ---- 自动签到调度器（每日自动；面板不设手动签到入口） ----
 scheduler.start();
+// GitHub Releases 自动检查更新（启动 20s 后首查，之后每 6 小时；只写缓存，下载/应用由面板点击触发）
+releaseUpdater.start();
 // 自动更新联动：scheduler 发现可自动应用的新版本后回调（watchdog 在跑时退出由它拉起新版）
 scheduler.setRestartFn(() => {
   log('boot', '自动更新已应用，退出 daemon 以便 watchdog 拉起新版本');

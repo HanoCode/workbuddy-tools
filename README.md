@@ -85,7 +85,7 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 
 | 平台 | 启动 | 停止 | 产物 |
 |---|---|---|---|
-| macOS | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-darwin.zip` |
+| macOS | `sh start.sh` 或双击 `WorkBuddy Tools.app` | `sh stop.sh` | `WorkBuddy-Tools-<v>-darwin.zip` / `.dmg` |
 | Windows | 双击 `Start-WorkBuddy-Tools.cmd` | 双击 `Stop-WorkBuddy-Tools.cmd` | `WorkBuddy-Tools-<v>-win64.zip` |
 | Linux | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-linux.zip` |
 
@@ -104,10 +104,11 @@ sh scripts/wdctl.sh watchdog start|stop|status   # 守护：异常退出指数�
 bash scripts/relaunch-with-cdp.sh       # macOS 原有入口（仍可用）
 sbin/pack.sh       # 打包三平台 zip + 各自 SHA-256
 sbin/release.sh    # 发布 tag + GitHub Release（上传全部平台资产）
-npm test           # 离线单元测试（31 组：15 功能 + 7 跨平台矩阵 + 9 回归）
+npm test           # 离线单元测试（67 组）
 ```
 
-状态页：`http://127.0.0.1:47832/console`
+`WorkBuddy Tools.app` 双击只启动守护并把面板注入 WorkBuddy（右下角按钮），不主动打开浏览器；仅注入失败时提示排障。
+状态页（排障用）：`http://127.0.0.1:47832/console`
 
 三平台数据根（与官方客户端布局对齐，由 `platform-paths.js` 统一解析）：
 
