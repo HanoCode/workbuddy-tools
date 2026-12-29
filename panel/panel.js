@@ -1945,7 +1945,7 @@ function renderSettings() {
   var about = '<div class="group"><div style="padding:10px 12px;font-size:12px;color:var(--wt2);display:flex;flex-direction:column;gap:5px">' +
     '<div style="display:flex;justify-content:space-between"><span>程序</span><b>WorkBuddy Tools</b></div>' +
     '<div style="display:flex;justify-content:space-between;align-items:center"><span>版本</span>' +
-      '<span style="display:flex;align-items:center;gap:6px"><b class="num">' + VERSION + '</b>' + updTag +
+      '<span style="display:flex;align-items:center;gap:6px"><b class="num">' + esc(st.version || ru.current || VERSION) + '</b>' + updTag +
       '<button class="btn ghost sm" id="wd-about-update"' + (updBusy ? ' disabled' : '') + '>' + updLabel + '</button></span></div>' +
     '<div class="hint">' + updHint + '</div>' +
     '<div style="display:flex;justify-content:space-between"><span>许可</span><b>AGPL-3.0 · 与官方无隶属</b></div>' +

@@ -79,7 +79,7 @@ test('release-updater: server/daemon/panel 接线与更新入口', () => {
   for (const s of ['releaseUpdater.start()', 'releaseUpdater.apply()', 'releaseUpdater.check({ force: true })', 'releaseUpdater.status()']) {
     assert.ok(daemon.includes(s), 'daemon 缺少: ' + s);
   }
-  for (const s of ['id="wd-update"', 'ICONS.update', 'onUpdateClick', 'has-upd', 'loadUpdateState', '/api/release/status', '/api/release/check', '/api/release/apply', 'openUpdateModal', 'startUpdateApply', '立即更新', 'wd-update-dot', 'id="wd-about-update"', 'aboutUpd']) {
+  for (const s of ['id="wd-update"', 'ICONS.update', 'onUpdateClick', 'has-upd', 'loadUpdateState', '/api/release/status', '/api/release/check', '/api/release/apply', 'openUpdateModal', 'startUpdateApply', '立即更新', 'wd-update-dot', 'id="wd-about-update"', 'aboutUpd', 'esc(st.version || ru.current || VERSION)']) {
     assert.ok(panel.includes(s), 'panel 缺少: ' + s);
   }
 });
