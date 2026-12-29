@@ -19,6 +19,11 @@ for PLATFORM in $PLATFORMS; do
   [ -f "$ASSET" ] && [ -f "$ASSET.sha256" ] || { echo "✗ 产物缺失: $ASSET"; exit 1; }
   ASSETS+=("$ASSET" "$ASSET.sha256")
 done
+# macOS dmg 磁盘镜像（pack.sh 在 macOS 上生成；缺失不阻断）
+DMG_ASSET="$DIR/dist/WorkBuddy-Tools-$VERSION-darwin.dmg"
+if [ -f "$DMG_ASSET" ] && [ -f "$DMG_ASSET.sha256" ]; then
+  ASSETS+=("$DMG_ASSET" "$DMG_ASSET.sha256")
+fi
 
 # Tag：已存在且指向不同提交时报错（tag -f 强移 + 普通 push 会静默失败、远端仍指旧版）
 if git -C "$DIR" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
@@ -43,7 +48,8 @@ NOTES="$DIR/dist/RELEASE-NOTES-$VERSION.md"
   echo
   echo "| 平台 | 产物 | 启动 | 停止 |"
   echo "|---|---|---|---|"
-  echo "| macOS | \`WorkBuddy-Tools-$VERSION-darwin.zip\` | \`sh start.sh\` | \`sh stop.sh\` |"
+  echo "| macOS（zip） | \`WorkBuddy-Tools-$VERSION-darwin.zip\` | \`sh start.sh\` | \`sh stop.sh\` |"
+  echo "| macOS（dmg 磁盘镜像） | \`WorkBuddy-Tools-$VERSION-darwin.dmg\` | 挂载后复制目录，\`sh start.sh\` | \`sh stop.sh\` |"
   echo "| Windows | \`WorkBuddy-Tools-$VERSION-win64.zip\` | 双击 \`Start-WorkBuddy-Tools.cmd\` | 双击 \`Stop-WorkBuddy-Tools.cmd\` |"
   echo "| Linux | \`WorkBuddy-Tools-$VERSION-linux.zip\` | \`sh start.sh\` | \`sh stop.sh\` |"
   echo

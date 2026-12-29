@@ -82,3 +82,15 @@ for PLATFORM in $PLATFORMS; do
   echo "✓ $OUT/$NAME.zip  ($(du -h "$OUT/$NAME.zip" | awk '{print $1}'))"
   echo "  SHA-256: $SHA"
 done
+
+# macOS 额外提供 dmg 磁盘镜像（内容与 darwin.zip 完全一致，mac 用户惯例形态）。
+# hdiutil 仅 macOS 可用；其他构建机缺失时不阻断，只少这一形态。
+DMG="$OUT/WorkBuddy-Tools-$VERSION-darwin.dmg"
+if command -v hdiutil >/dev/null 2>&1; then
+  rm -f "$DMG"
+  hdiutil create -volname "WorkBuddy-Tools-$VERSION" -srcfolder "$STAGE_ROOT/WorkBuddy-Tools-$VERSION-darwin" -ov -format UDZO "$DMG" >/dev/null
+  SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
+  echo "$SHA  ${DMG##*/}" > "$DMG.sha256"
+  echo "✓ $DMG  ($(du -h "$DMG" | awk '{print $1}'))"
+  echo "  SHA-256: $SHA"
+fi
