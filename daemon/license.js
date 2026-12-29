@@ -20,6 +20,14 @@ const { DATA_DIR, log, atomicWrite, readJson } = require('./core.js');
 // 作者发版前把 sbin/mint-code.js keygen 打印的公钥（SPKI DER base64）粘贴于此；留空 = 此构建不启用激活门
 const EMBEDDED_PUBKEY = 'MCowBQYDK2VwAyEAYby1JeRYX6O01xvWD4vba/MDiOdHZ4CAEhDm/vZ3ClA='; // 激活门已启用（2026-12-29 keygen；私钥在 sbin/mint/，已 gitignore，务必离线备份）
 
+// ---- 短批次码（静态码，公众号关键词自动回复直接发放）----
+// 产品决策：批次码不需要密码学签名——它是公开发放的，门 = 「是否关注公众号并拿到码」。
+// 形态：WD + 16 位 Crockford 大写（约 80 位熵）；仓库只存 sha256 哈希（不存明文，源码浏览者抄不走）。
+// 轮换/多批次：数组多一条；作废 = 删对应条目。ed25519 长码（--device 绑定码）路径保留兼容。
+const EMBEDDED_BATCHES = [
+  { hash: 'b445665694b44016aedcbf30d0798293ddfe3b3d3799ee8e532a2d5ed5b9688f', batch: '2026-01' }, // 公众号「WD」自动回复用的静态码（明文只在公众号后台，勿入库）
+];
+
 const LICENSE_FILE = path.join(DATA_DIR, 'license.json');
 const EPOCH_MS = Date.UTC(2026, 0, 1); // iat 以天计的自定义纪元（u16 可表达至 2205 年）
 const CROCKFORD = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -35,6 +43,17 @@ function pubkeyB64() {
   return String(env !== undefined ? env : (EMBEDDED_PUBKEY || '')).trim();
 }
 function configured() { return !!pubkeyB64(); }
+function batches() {
+  const env = process.env.WD_LICENSE_BATCHES;
+  if (env !== undefined) { try { const v = JSON.parse(env); return Array.isArray(v) ? v : []; } catch (_) { return []; } }
+  return EMBEDDED_BATCHES;
+}
+function shortBatchMatch(c) {
+  const cu = String(c || '').toUpperCase();
+  if (!/^[0-9A-Z]{10,24}$/.test(cu)) return null;
+  const hash = crypto.createHash('sha256').update('WD' + cu, 'utf8').digest('hex');
+  return batches().find((b) => b && b.hash === hash) || null;
+}
 function pubkeyObject() {
   const b64 = pubkeyB64();
   if (!b64) return null;
@@ -115,6 +134,20 @@ function normalizeCode(input) {
   return c;
 }
 function verifyCode(code, { keyObject = null } = {}) {
+  // 短批次码先行（WD + 10~24 位 Crockford，大小写不敏感）：sha256 比对内嵌批次表
+  const c0 = normalizeCode(code);
+  if (c0) {
+    const cu = c0.toUpperCase();
+    if (/^[0-9A-Z]{10,24}$/.test(cu)) {
+      const hash = crypto.createHash('sha256').update('WD' + cu, 'utf8').digest('hex');
+      const hit = batches().find((b) => b && b.hash === hash);
+      if (hit) {
+        const iatDays = Math.max(0, Math.floor((Date.now() - EPOCH_MS) / 86400000));
+        return { payload: { ver: 1, tier: TIER_PRO, iatDays, iat: EPOCH_MS + iatDays * 86400000, dev: null, batch: String(hit.batch || '') }, code: c0 };
+      }
+      return { err: '激活码无效或已停用（请核对公众号发送的最新验证码）' };
+    }
+  }
   const pub = keyObject || pubkeyObject();
   if (!pub) return { err: '未配置授权公钥' };
   const c = normalizeCode(code);
@@ -210,7 +243,7 @@ function isProPath(method, p) {
 }
 
 module.exports = {
-  EMBEDDED_PUBKEY, EPOCH_MS, CROCKFORD, TIER_PRO, PRO_PATHS, LICENSE_FILE,
+  EMBEDDED_PUBKEY, EMBEDDED_BATCHES, EPOCH_MS, CROCKFORD, TIER_PRO, PRO_PATHS, LICENSE_FILE, batches, shortBatchMatch,
   configured, pubkeyB64, pubkeyObject,
   deviceBytes, deviceCode, b32enc, b32dec,
   packPayload, parsePayload, normalizeCode, verifyCode,

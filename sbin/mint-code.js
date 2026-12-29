@@ -43,6 +43,16 @@ function resolvePublicKey(explicit) {
 }
 
 // ---- 核心函数（导出供测试复用） ----
+// 短批次码：WD + 16 位 Crockford（无需私钥——它不是签名，是「拿到码」的凭证；
+// 防伪造靠源码里只存 sha256 哈希、哈希前像 80 位熵不可穷举）
+function mintShortBatch(name) {
+  const lic = require('../daemon/license.js');
+  let body = '';
+  for (let i = 0; i < 16; i++) body += lic.CROCKFORD[crypto.randomBytes(1)[0] % 32];
+  const hash = crypto.createHash('sha256').update('WD' + body, 'utf8').digest('hex');
+  return { code: 'WD' + body, hash, batch: String(name || '') };
+}
+
 function mintCode(privKey, { dev = null, batch = '', now = Date.now() } = {}) {
   const lic = require('../daemon/license.js');
   const iatDays = Math.max(0, Math.floor((now - lic.EPOCH_MS) / 86400000));
@@ -88,19 +98,30 @@ function cmdMint(args) {
   const batchIdx = args.indexOf('--batch');
   const countIdx = args.indexOf('--count');
   const keyIdx = args.indexOf('--key');
+  const edIdx = args.indexOf('--ed25519');
   const count = countIdx >= 0 ? Math.max(1, Math.min(50, Number(args[countIdx + 1]) || 1)) : 1;
+  const batch = batchIdx >= 0
+    ? (() => { const b = String(args[batchIdx + 1] || ''); if (!/^[A-Za-z0-9_.-]{1,16}$/.test(b)) { console.error('✗ batch 需为 ≤16 字符的 [A-Za-z0-9_.-]'); process.exit(1); } return b; })()
+    : new Date().toISOString().slice(0, 7); // 缺省按年月作批次
+
+  // 缺省 = 短批次码（静态码，公众号自动回复直接粘贴；无需私钥）
+  if (devIdx < 0 && edIdx < 0) {
+    for (let i = 0; i < count; i++) {
+      const t = mintShortBatch(batch);
+      console.log(`\n批次码（WD + 16 位 · 批次 ${t.batch}）：\n  ${t.code}`);
+      console.log(`启用：把下面条目加进 daemon/license.js 的 EMBEDDED_BATCHES（保留旧条目可多批次并存，删除即作废）：\n  { hash: '${t.hash}', batch: '${t.batch}' },`);
+    }
+    console.log('\n提示：短码防伪造靠哈希前像（约 80 位熵）不可穷举；明文只应出现在公众号回复里，不要写进任何仓库。自验：node sbin/mint-code.js verify <码>（需先把哈希嵌入 license.js 或设 WD_LICENSE_BATCHES）');
+    return;
+  }
+
+  // 旧格式：ed25519 签名长码（--device 绑定 / --ed25519 批次）
   const { key } = resolvePrivateKey(keyIdx >= 0 ? args[keyIdx + 1] : undefined);
   const lic = require('../daemon/license.js');
-  let dev = null, batch = '';
+  let dev = null;
   if (devIdx >= 0) {
     dev = lic.b32dec(args[devIdx + 1]);
     if (!dev) { console.error('✗ 设备码无效（应为面板/控制台展示的 XXXX-XXXX 8 字符）'); process.exit(1); }
-    batch = 'dev';
-  } else if (batchIdx >= 0) {
-    batch = String(args[batchIdx + 1] || '');
-    if (!/^[A-Za-z0-9_.-]{1,16}$/.test(batch)) { console.error('✗ batch 需为 ≤16 字符的 [A-Za-z0-9_.-]'); process.exit(1); }
-  } else {
-    batch = new Date().toISOString().slice(0, 7); // 缺省按年月作批次
   }
   const now = Date.now();
   console.log(`批次 ${batch}${dev ? ' · 绑定设备 ' + lic.b32enc(dev) : ''} · 共 ${count} 个：`);
