@@ -414,7 +414,7 @@ root.querySelector('#wd-add-foot').addEventListener('click', function(){ oauthFl
 
 // 邀请好友：复制/打开（事件委托，设置页任意重渲染后仍生效）
 root.addEventListener('click', function(e){
-  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open, #wd-inv-close, #wd-lic-go, #wd-lic-dismiss, #wd-lic-expand, #wd-lic-copydev') : null;
+  var t = e.target && e.target.closest ? e.target.closest('#wd-inv-copy, #wd-inv-open, #wd-inv-close, #wd-lic-go, #wd-lic-dismiss, #wd-lic-expand') : null;
   if (!t) return;
   if (t.id === 'wd-inv-close') {
     try { localStorage.setItem('wd-invite-dismissed', '1'); } catch (e2) {}
@@ -433,7 +433,6 @@ root.addEventListener('click', function(e){
     requestAnimationFrame(focusLicInput);
     return;
   }
-  if (t.id === 'wd-lic-copydev') return copyText(state.license && state.license.deviceCode || '');
   if (t.id === 'wd-lic-go') return activateLicense();
   if (t.id === 'wd-inv-copy') return copyText(INVITE_URL);
   api('/api/open-url', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ url: INVITE_URL }) })
@@ -709,9 +708,6 @@ function licenseCardHtml() {
     '<div class="lic-go"><input id="wd-lic-code" class="lic-inp" placeholder="粘贴验证码（支持带换行/空格）" autocomplete="off" spellcheck="false">' +
       '<button class="btn pri sm" id="wd-lic-go">激活</button></div>' +
     '<div id="wd-lic-err" class="lic-err"></div>' +
-    '<div class="hint" style="margin-top:6px">本机设备码 <b class="num">' + esc(state.license.deviceCode || '') + '</b>' +
-      ' <button class="btn ghost sm" id="wd-lic-copydev" style="margin-left:4px">复制</button>' +
-      '<span style="margin-left:6px">定向发码时需要（普通验证码无需理会）</span></div>' +
   '</div>';
 }
 function focusLicInput() {
@@ -1760,8 +1756,7 @@ function renderSettings() {
   var licSec = '';
   if (lic && lic.configured) {
     licSec = '<div class="group set">' +
-      '<div class="setrow"><span class="k">激活状态 <span class="d">一次激活永久有效 · ' + (lic.active ? (lic.deviceBound ? '设备绑定码' : '批次码' + (lic.batch ? ' · ' + esc(lic.batch) : '')) : '自动化能力受限，账号页可激活') + '</span></span><span class="ctl"><span class="tag ' + (lic.active ? 't-ok' : 't-g') + '">' + (lic.active ? '已激活' : '未激活') + '</span></span></div>' +
-      '<div class="setrow"><span class="k">本机设备码 <span class="d">定向发码时提供给作者（普通验证码无需理会）</span></span><span class="ctl"><b class="num">' + esc(lic.deviceCode || '') + '</b>' + (lic.active ? '<button class="btn ghost sm" id="wd-lic-clear" style="margin-left:6px">清除激活</button>' : '') + '</span></div>' +
+      '<div class="setrow"><span class="k">激活状态 <span class="d">一次激活永久有效 · ' + (lic.active ? (lic.deviceBound ? '设备绑定码' : '批次码' + (lic.batch ? ' · ' + esc(lic.batch) : '')) : '自动化能力受限，账号页可激活') + '</span></span><span class="ctl"><span class="tag ' + (lic.active ? 't-ok' : 't-g') + '">' + (lic.active ? '已激活' : '未激活') + '</span>' + (lic.active ? '<button class="btn ghost sm" id="wd-lic-clear" style="margin-left:6px">清除激活</button>' : '') + '</span></div>' +
     '</div>';
   }
   bodyEl.innerHTML =
