@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- WorkBuddy Tools 应用图标：圆角浅底 + 黑壳机器人（单天线+两只竖圆角眼），与面板形象同源 -->
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="#e9e9ee"/>
+  <rect x="96" y="128" width="320" height="268" rx="72" fill="#1c1c1e"/>
+  <line x1="256" y1="76" x2="256" y2="128" stroke="#1c1c1e" stroke-width="14" stroke-linecap="round"/>
+  <circle cx="256" cy="62" r="13" fill="#1c1c1e"/>
+  <rect x="180" y="196" width="34" height="72" rx="17" fill="#f2f2f7"/>
+  <rect x="298" y="196" width="34" height="72" rx="17" fill="#f2f2f7"/>
+  <rect x="176" y="312" width="160" height="16" rx="8" fill="#3a3a3c"/>
+</svg>

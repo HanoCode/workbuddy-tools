@@ -83,12 +83,100 @@ for PLATFORM in $PLATFORMS; do
   echo "  SHA-256: $SHA"
 done
 
-# macOS 额外提供 dmg 磁盘镜像（内容与 darwin.zip 完全一致，mac 用户惯例形态）。
-# hdiutil 仅 macOS 可用；其他构建机缺失时不阻断，只少这一形态。
+# ---- macOS .app 安装包（拖入应用程序形态，参考原版 WorkDaddy build-mac-dmg.sh 范式）----
+# dmg 内容：WorkBuddy Tools.app（双击=启动守护进程并打开状态页）+ Applications 符号链接。
+# zip 保持便携形态不变。hdiutil/iconutil 仅 macOS 可用；缺失时不阻断，只少这一形态。
 DMG="$OUT/WorkBuddy-Tools-$VERSION-darwin.dmg"
-if command -v hdiutil >/dev/null 2>&1; then
+if [ "$(uname)" = "Darwin" ] && command -v hdiutil >/dev/null 2>&1; then
+  APP_NAME="WorkBuddy Tools.app"
+  APP_STAGE="$STAGE_ROOT/dmg/$APP_NAME"
+  mkdir -p "$APP_STAGE/Contents/MacOS" "$APP_STAGE/Contents/Resources/app" "$STAGE_ROOT/dmg"
+
+  # 运行时文件 = 与 zip 完全一致的内容，收进 Resources/app
+  cp -R "$STAGE_ROOT/WorkBuddy-Tools-$VERSION-darwin/" "$APP_STAGE/Contents/Resources/app/"
+
+  # 启动器：定位 Node（WorkBuddy 自带运行时 → 常见安装位 → PATH）→ 启动守护 → 打开状态页
+  cat > "$APP_STAGE/Contents/MacOS/launch" <<'LAUNCH'
+#!/usr/bin/env bash
+# WorkBuddy Tools.app 启动器：双击 = 启动守护进程并打开状态页
+set -u
+APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
+APP_RES="$APP_DIR/Contents/Resources/app"
+LOG="$HOME/Library/Logs/WorkBuddy-Tools-launch.log"
+exec >> "$LOG" 2>&1
+echo "[$(date '+%F %T')] launch: 启动中"
+NODE_BIN=""
+for c in "$HOME/.workbuddy/binaries/node/versions/"*/bin/node /opt/homebrew/bin/node /usr/local/bin/node /usr/bin/node; do
+  [ -x "$c" ] && NODE_BIN="$c" && break
+done
+[ -z "$NODE_BIN" ] && NODE_BIN="$(command -v node || true)"
+if [ -z "$NODE_BIN" ]; then
+  echo "✗ 未找到 Node.js（需 ≥22）。请安装后重试。"
+  /usr/bin/osascript -e 'display notification "未找到 Node.js（需 ≥22），请安装后重试" with title "WorkBuddy Tools"' >/dev/null 2>&1 || true
+  exit 1
+fi
+export PATH="$(dirname "$NODE_BIN"):$PATH"
+echo "node: $NODE_BIN ($("$NODE_BIN" -v))"
+cd "$APP_RES"
+# dmg 拷贝可能丢可执行位（原版 1.0.4 同类坑）：入口脚本自检恢复
+chmod +x scripts/*.sh bin/*.js 2>/dev/null || true
+sh scripts/wdctl.sh start || echo "wdctl start 退出码 $?"
+if [ -z "${WORKBUDDY_TOOLS_NO_OPEN:-}" ]; then
+  sleep 2
+  open "http://127.0.0.1:47832/console"
+fi
+echo "[$(date '+%F %T')] launch 完成"
+LAUNCH
+  chmod 755 "$APP_STAGE/Contents/MacOS/launch"
+
+  # Info.plist（版本注入）
+  python3 - "$APP_STAGE" "$VERSION" <<'PY'
+import sys
+from pathlib import Path
+app, version = Path(sys.argv[1]), sys.argv[2]
+plist = f'''<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>WorkBuddy Tools</string>
+  <key>CFBundleDisplayName</key><string>WorkBuddy Tools</string>
+  <key>CFBundleIdentifier</key><string>com.hano.workbuddytools</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
+  <key>CFBundleExecutable</key><string>launch</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>LSMinimumSystemVersion</key><string>11.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+</dict></plist>'''
+(app / 'Contents' / 'Info.plist').write_text(plist, encoding='utf-8')
+PY
+
+  # 图标：仓库 SVG → qlmanage 渲染 → iconset → icns（任一步失败都不阻断，落回系统默认图标）
+  ICON_OUT="$APP_STAGE/Contents/Resources/AppIcon.icns"
+  ICONSET="$STAGE_ROOT/AppIcon.iconset"
+  SVG_SRC="$DIR/scripts/assets/app-icon.svg"
+  if [ -f "$SVG_SRC" ] && command -v qlmanage >/dev/null 2>&1 && command -v iconutil >/dev/null 2>&1; then
+    PNG="$STAGE_ROOT/app-icon-1024.png"
+    rm -f "$STAGE_ROOT/app-icon.svg.png"
+    qlmanage -t -s 1024 -o "$STAGE_ROOT" "$SVG_SRC" >/dev/null 2>&1 || true
+    [ -f "$STAGE_ROOT/app-icon.svg.png" ] && mv "$STAGE_ROOT/app-icon.svg.png" "$PNG" || true
+    if [ -f "$PNG" ]; then
+      mkdir -p "$ICONSET"
+      for sz in 16 32 64 128 256 512; do
+        sips -z "$sz" "$sz" "$PNG" --out "$ICONSET/icon_${sz}x${sz}.png" >/dev/null 2>&1 || true
+        dbl=$((sz * 2))
+        [ "$dbl" -le 1024 ] && sips -z "$dbl" "$dbl" "$PNG" --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null 2>&1 || true
+      done
+      iconutil -c icns "$ICONSET" -o "$ICON_OUT" >/dev/null 2>&1 || true
+      [ -f "$ICON_OUT" ] && echo "==> 图标已生成 AppIcon.icns"
+    fi
+  fi
+
+  # Applications 符号链接（拖入即装）+ dmg
+  ln -sfn /Applications "$STAGE_ROOT/dmg/Applications"
   rm -f "$DMG"
-  hdiutil create -volname "WorkBuddy-Tools-$VERSION" -srcfolder "$STAGE_ROOT/WorkBuddy-Tools-$VERSION-darwin" -ov -format UDZO "$DMG" >/dev/null
+  hdiutil create -volname "WorkBuddy-Tools-$VERSION" -srcfolder "$STAGE_ROOT/dmg" -ov -format UDZO "$DMG" >/dev/null
   SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
   echo "$SHA  ${DMG##*/}" > "$DMG.sha256"
   echo "✓ $DMG  ($(du -h "$DMG" | awk '{print $1}'))"
