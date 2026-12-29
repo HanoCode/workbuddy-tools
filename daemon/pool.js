@@ -243,22 +243,46 @@ function readBackupAccountBrief(uid) {
 
 // 已有应用级备份（appauth/）的账号：OAuth 新令牌同步写回，保留其自身模板/域名，
 // 仅以应用级信封重加密 accessToken/refreshToken（keyring 优先读 appauth，否则重登后仍用旧令牌）。
+// 备份字段非信封（明文/旧格式）时，回退用同域的应用级信封模板重加密，绝不明文降级；
+// 无模板可用时明确告警，避免「扩展层已更新、应用级仍是旧令牌」导致每轮巡检 401。
 function syncAppAuthTokens(uid, tokens) {
   const appFile = path.join(APPAUTH_DIR, `${String(uid)}.info`);
   if (!fs.existsSync(appFile)) return false;
   const k = require('./keyring.js');
   let json; try { json = JSON.parse(fs.readFileSync(appFile, 'utf8')); } catch (_) { return false; }
   if (!json || !json.auth) return false;
+  const fail = (reason) => {
+    log('pool', `应用级凭据同步失败 uid=${String(uid).slice(0, 8)}…: ${reason}（需在该账号客户端重新登录）`);
+    return false;
+  };
   const key = k.staticKey();
+  const ownEnv = (field) => {
+    const v = json.auth[field];
+    return k.isEnvelope(v) ? k.envelopeOf(v) : null;
+  };
+  let officialEnv = null;
+  for (const file of [APP_AUTH_FILE, ...pp.appAuthVariants()]) {
+    try {
+      const t = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const a = t && t.auth;
+      officialEnv = k.isEnvelope(a && a.accessToken) ? k.envelopeOf(a.accessToken)
+        : k.isEnvelope(a && a.refreshToken) ? k.envelopeOf(a.refreshToken) : null;
+      if (officialEnv) break;
+    } catch (_) {}
+  }
+  const templateFor = (field) => ownEnv(field) || ownEnv(field === 'accessToken' ? 'refreshToken' : 'accessToken') || officialEnv;
   const sealIntoField = (field, plain) => {
+    if (!plain) return false;
+    const tmpl = templateFor(field);
+    if (!tmpl) return false; // 绝不明文降级
+    const sealed = k.sealValue(plain, tmpl, key);
     const cur = json.auth[field];
-    if (!plain || !k.isEnvelope(cur)) return false; // 绝不明文降级
-    const sealed = k.sealValue(plain, k.envelopeOf(cur), key);
-    cur.envelope = sealed.envelope;
+    if (k.isEnvelope(cur)) cur.envelope = sealed.envelope;
+    else json.auth[field] = sealed;
     return true;
   };
-  if (!sealIntoField('accessToken', tokens.accessToken)) return false;
-  if (tokens.refreshToken) sealIntoField('refreshToken', tokens.refreshToken);
+  if (!sealIntoField('accessToken', tokens.accessToken)) return fail('应用级备份与官方登录文件均无信封模板');
+  if (tokens.refreshToken && !sealIntoField('refreshToken', tokens.refreshToken)) return fail('refreshToken 无信封模板');
   if (tokens.lastRefreshTime) json.auth.lastRefreshTime = String(tokens.lastRefreshTime);
   if (tokens.expiresAt) json.auth.expiresAt = String(tokens.expiresAt);
   if (tokens.refreshExpiresAt) json.auth.refreshExpiresAt = String(tokens.refreshExpiresAt);
@@ -329,4 +353,4 @@ function deleteAccount(id, { toTrash = true } = {}) {
   return { ok: true, removed };
 }
 
-module.exports = { ACCOUNTS_DIR, APPAUTH_DIR, APP_AUTH_DIR, APP_AUTH_NAME, APP_AUTH_FILE, readCurrent, backupCurrent, listAccounts, switchAccount, deleteAccount, readBackupAccountBrief, saveExternalAccount, setAccountFlags, startWatching, displayName, nicknameFrom, metaRead, metaWrite };
+module.exports = { ACCOUNTS_DIR, APPAUTH_DIR, APP_AUTH_DIR, APP_AUTH_NAME, APP_AUTH_FILE, readCurrent, backupCurrent, listAccounts, switchAccount, deleteAccount, readBackupAccountBrief, saveExternalAccount, syncAppAuthTokens, setAccountFlags, startWatching, displayName, nicknameFrom, metaRead, metaWrite };

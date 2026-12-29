@@ -7,12 +7,15 @@
 // 供切换流程校验「身份是否已翻转」（比 CDP 抓 JWT 轻量且不受窗口失焦影响）。
 const fs = require('node:fs');
 const path = require('node:path');
-const { APP_AUTH_DIR } = require('./pool.js');
+const { APP_AUTH_DIR, APP_AUTH_FILE } = require('./pool.js');
 const { sleep } = require('./core.js');
 
-// 读当前活跃身份 uid（active=True 无条件优先，其次才取 mtime 最新的 observation）
+// 读当前活跃身份 uid（优先与客户端实际读取的登录文件变体对应的 active observation，
+// 避免 dev / 非 dev 两个变体身份漂移时旧 observation 压过当前身份；其次取全局 mtime 最新的 active）
 function readActiveUid() {
+  const prefix = path.basename(APP_AUTH_FILE) + '.';
   let bestActive = null, bestActiveM = -1;
+  let bestPreferred = null, bestPreferredM = -1;
   let bestAny = null, bestAnyM = -1;
   let files = [];
   try { files = fs.readdirSync(APP_AUTH_DIR).filter((f) => f.endsWith('.observation.json')); } catch (_) { return null; }
@@ -27,10 +30,11 @@ function readActiveUid() {
       // active 与否分开记录：切号后旧账号 observation 被改写（active:false + 新 mtime），
       // 若与 inactive 混在一条判定里，旧 uid 可能压过 active 的目标 uid
       if (active && m > bestActiveM) { bestActive = uid; bestActiveM = m; }
+      if (active && f.startsWith(prefix) && m > bestPreferredM) { bestPreferred = uid; bestPreferredM = m; }
       if (m > bestAnyM) { bestAny = uid; bestAnyM = m; }
     } catch (_) {}
   }
-  return bestActive || bestAny;
+  return bestPreferred || bestActive || bestAny;
 }
 
 // 等待活跃身份变为期望 uid（切换后 observation 更新有延迟）

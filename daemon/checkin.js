@@ -61,19 +61,51 @@ async function checkinUidInner(uid) {
       return { uid, ok: false, skipped: true, status: 'INACTIVE', reason: '签到活动未开启（1 小时内不重试）' };
     }
   }
-  const token = await keyring.validTokenForUid(uid);
+  const cred = keyring.credentialsForUid(uid);
+  let token = await keyring.validTokenForUid(uid);
   if (!token) return { uid, ok: false, reason: '无可用令牌（备份缺失或取钥失败）' };
-  const host = keyring.jwtHost(token) || 'https://www.codebuddy.cn';
+  let host = keyring.jwtHost(token) || 'https://www.codebuddy.cn';
+  const xDomain = (cred && cred.domain) || '';
 
   let last = null;
+  let refreshed = false;
   for (const endpoint of require('./adapter.js').endpointsFor('checkin')) {
-    try {
-      const r = await fetch(host + endpoint, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-        body: '{}',
-        signal: AbortSignal.timeout(12000),
-      });
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const origin = host;
+      let r;
+      try {
+        // 与原版 dailyCheckin 对齐：补齐浏览器来源/平台/用户域请求头，避免网关按来源或域拒绝
+        r = await fetch(host + endpoint, {
+          method: 'POST',
+          headers: {
+            accept: 'application/json, text/plain, */*',
+            'content-type': 'application/json',
+            'x-client-platform': 'web',
+            origin,
+            referer: origin + '/profile/plans-usage',
+            authorization: `Bearer ${token}`,
+            'x-user-id': String(uid),
+            'x-domain': xDomain,
+            'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/151.0.0.0 Safari/537.36',
+          },
+          body: '{}',
+          signal: AbortSignal.timeout(12000),
+        });
+      } catch (e) { last = e.message; break; }
+      // 401 常见原因是备份令牌已轮换但本地 expiresAt 仍未来：强制刷新一次再重试，
+      // 避免「自动签到失败」反复出现到下次重登
+      if (r.status === 401 && attempt === 0 && !refreshed) {
+        try {
+          const rf = await keyring.refreshUid(uid, { reason: 'checkin-401' });
+          if (rf.ok && rf.accessToken) {
+            refreshed = true;
+            token = rf.accessToken;
+            host = keyring.jwtHost(token) || host;
+            log('checkin', `签到遇 401，已刷新令牌重试 uid=${uid.slice(0, 8)}…`);
+            continue;
+          }
+        } catch (_) {}
+      }
       let j = null; try { j = await r.json(); } catch (_) {}
       const code = j && j.code;
       const msg = String((j && j.msg) || (j && j.message) || '');
@@ -92,23 +124,18 @@ async function checkinUidInner(uid) {
       }
       if (cls.ok && !cls.already) {
         const reward = j.data && (j.data.credit ?? j.data.reward ?? j.data.increaseCredit);
-        // 服务端回读确认：不把 HTTP 200 直接当签到到账
+        // 服务端回读只作佐证：code 0 已明确成功，不因回读端点限流/延迟而把成功翻成「签到失败」
         const v = await require('./verify.js').verifyCheckinAfterClaim(uid);
         const status = v.status;
-        if (status === 'CLAIMED') {
-          stateSave(uid, { ok: true, reward: reward ?? null, verified: true, status, evidence: v.evidence });
-          log('checkin', `签到成功（回读确认）uid=${uid.slice(0, 8)}…${reward != null ? ` +${reward}` : ''}`);
-          return { uid, ok: true, reward: reward ?? null, verified: true, status };
+        if (status !== 'AUTH_EXPIRED' && status !== 'INACTIVE' && status !== 'FAILED') {
+          stateSave(uid, { ok: true, reward: reward ?? null, verified: v.verified === true, status, evidence: v.evidence });
+          log('checkin', `签到成功${v.verified ? '（回读确认）' : ''} uid=${uid.slice(0, 8)}…${reward != null ? ` +${reward}` : ''}`);
+          return { uid, ok: true, reward: reward ?? null, verified: v.verified === true, status };
         }
-        if (status === 'UNVERIFIED') {
-          stateSave(uid, { ok: true, reward: reward ?? null, verified: false, status });
-          log('checkin', `签到提交成功但回读端点不可用 uid=${uid.slice(0, 8)}…（沿用响应判定）`);
-          return { uid, ok: true, reward: reward ?? null, verified: false, status };
-        }
-        const reason = v.evidence && (v.evidence.error || v.evidence.reason) || '签到提交后未回读确认，下轮重试';
+        const reason = v.evidence && (v.evidence.error || v.evidence.reason) || '签到回读判定失败';
         stateSave(uid, { ok: false, reward: reward ?? null, verified: false, status, reason });
-        log('checkin', `签到未确认 uid=${uid.slice(0, 8)}… status=${status} ${reason}`);
-        return { uid, ok: false, pending: status === 'PENDING', verified: false, status, reason };
+        log('checkin', `签到回读失败 uid=${uid.slice(0, 8)}… status=${status} ${reason}`);
+        return { uid, ok: false, verified: false, status, reason };
       }
       if (cls.already) {
         stateSave(uid, { ok: true, skipped: true, verified: true, status: 'ALREADY' });
@@ -119,7 +146,8 @@ async function checkinUidInner(uid) {
         return { uid, ok: false, status: 'INACTIVE', reason: '签到活动未开启' };
       }
       last = `${r.status} ${cls.code ?? ''} ${msg}`.trim();
-    } catch (e) { last = e.message; }
+      break; // 业务拒绝：不再试同组下一个前缀
+    }
   }
   stateSave(uid, { ok: false, verified: false, status: 'FAILED', reason: last });
   log('checkin', `签到失败 uid=${uid.slice(0, 8)}…: ${last}`);

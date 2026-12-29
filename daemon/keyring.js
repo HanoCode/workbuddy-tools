@@ -229,7 +229,8 @@ async function refreshUidInner(uid, { reason = 'manual' } = {}) {
         return { uid, ok: true, accessToken: cached.accessToken, expiresAt: cached.expiresAt, expiresIn, persisted };
       }
       const msg = j && (j.msg || j.message);
-      if (r.status === 401 || (j && Number(j.code) === 401) || /令牌|token.*(失效|过期|无效)|未登录/i.test(String(msg || ''))) {
+      // 与 health.js / adapter.js 收紧口径对齐：裸「令牌/token」的普通服务报错不再判 authFailed 粘连态
+      if (r.status === 401 || (j && Number(j.code) === 401) || /令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(String(msg || ''))) {
         return { uid, ok: false, error: '刷新令牌失效（需重新登录）', authFailed: true };
       }
       last = msg ? String(msg) : `HTTP ${r.status} code=${j && j.code}`;

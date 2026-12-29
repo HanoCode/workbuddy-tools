@@ -118,83 +118,82 @@ async function switchImpl(id, taskId = null) {
   const before = pool.readCurrent();
   // 任务归属守卫：phase/进度只写入属于本流程的任务（防恢复任务与自动切号交叉覆写）
   const taskMine = !!(taskId && switchTask && switchTask.taskId === taskId);
-    // 账号个性化跟随切换（默认关）：离开账号快照 → 目标账号写回（旧布局才需要）
-    let personaResult = null;
-    try { personaResult = persona.onSwitch(before && before.uid, id); } catch (e) { log('persona', `切换钩子异常: ${e.message}`); }
+  // 账号个性化跟随切换（默认关）：离开账号快照 → 目标账号写回（旧布局才需要）
+  let personaResult = null;
+  try { personaResult = persona.onSwitch(before && before.uid, id); } catch (e) { log('persona', `切换钩子异常: ${e.message}`); }
 
-    const r = pool.switchAccount(id);
-    if (!r.ok) return r;
-    if (taskMine) { switchTask.dstUid = r.uid; switchTask.phase = 'written'; switchTaskPersist(); }
-    if (!r.switched) return { ok: true, changed: false, reason: r.reason, uid: r.uid, nickname: (pool.readCurrent() || {}).nickname };
-    // 会话保留：源账号 → 目标账号（失败不阻断切换）；结果落 keep-history.json 供面板/控制台
-    let keep = null;
-    if (before && before.uid) {
-      try { keep = await sessionKeep.preserveSessions(before.uid, r.uid, 0, switchTaskProgress); } // 0 = 源账号全量；进度实时上报面板
-      catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; log('switch', `会话保留异常: ${e.message}`); }
-      if (taskMine) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
-      try {
-        sessionKeep.historyAppend({
-          from: before.uid, fromNickname: before.nickname,
-          to: r.uid, toNickname: r.nickname,
-          copied: keep.copied || 0, skipped: keep.skipped || 0, failed: keep.failed || 0,
-          reason: keep.reason || null, trigger: 'switch',
-        });
-      } catch (_) {}
+  const r = pool.switchAccount(id);
+  if (!r.ok) return r;
+  if (taskMine) { switchTask.dstUid = r.uid; switchTask.phase = 'written'; switchTaskPersist(); }
+  if (!r.switched) return { ok: true, changed: false, reason: r.reason, uid: r.uid, nickname: (pool.readCurrent() || {}).nickname };
+
+  // 置顶同步：源账号已置顶的会话映射为目标账号「副本」的置顶队列（目标生效后由页面 SDK 落地）
+  try { if (before && before.uid && r.uid) sessionMaint.pinsEnqueueForSwitch(before.uid, r.uid); } catch (_) {}
+  // 无应用级凭据 → 自动转换（解密扩展层令牌 → 按应用级信封重加密）
+  if (!r.hasAppAuth) {
+    const conv = convert.convertAndApply(r.uid, r.nickname);
+    if (conv.ok) { r.hasAppAuth = true; log('switch', '已自动转换应用级凭据'); }
+    else {
+      return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, effect: 'credentials-only',
+        note: '该账号缺少应用级凭据且自动转换失败（' + conv.reason + '）：请在客户端登录一次该账号后重试' };
     }
-    // 记忆迁移：源账号 agent 记忆并入目标账号记忆文件（失败不阻断切换）
-    let mem = null;
-    if (before && before.uid) {
-      try { mem = memoryKeep.migrateMemory(before.uid, r.uid); }
-      catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
-      if (taskMine) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
-    }
-    // 置顶同步：把源账号已置顶的会话映射为目标账号「副本」的置顶队列（目标生效后由页面 SDK 落地）
-    try { if (before && before.uid && r.uid) sessionMaint.pinsEnqueueForSwitch(before.uid, r.uid); } catch (_) {}
-    // 使目标凭据生效（5.14+ 双存储）：
-    //   目标有应用级备份 → accountSnapshot 导航 → 校验 webapp 身份；不匹配 → 重启客户端（启动读登录文件）→ 注入 → 再校验
-    //   目标无应用级备份 → credentials-only：写扩展层 + 提示「在客户端登录一次该账号以采集应用级凭据」
-    const expectUid = r.uid;
-    if (!r.hasAppAuth) {
-      // 无应用级凭据 → 自动转换（解密扩展层令牌 → 按应用级信封重加密）
-      const conv = convert.convertAndApply(r.uid, r.nickname);
-      if (conv.ok) { r.hasAppAuth = true; log('switch', '已自动转换应用级凭据'); }
-      else {
-        return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect: 'credentials-only',
-          note: '该账号缺少应用级凭据且自动转换失败（' + conv.reason + '）：请在客户端登录一次该账号后重试' };
-      }
-    }
-    let effect = 'navigate';
-    const targetMeta = pool.readBackupAccountBrief(r.uid);
-    // 身份生效（单次重启纪律）：先走导航免重启路径——JWT 监听先于导航挂载（SPA 启动后会剥掉
-    // accountSnapshot 参数，二次 reload 会丢快照退回旧身份，导致「导航→校验必败→额外多重启一次」）；
-    // 20s 内未见目标 uid 才重启一次。observation 指针只在客户端真正接受新登录存储（重启）后翻转，
-    // 故只作为重启路径的主信号，导航路径不以此为准。
-    let navOk = false;
+  }
+
+  // 身份生效（单次路径）：先等官方 profile 反映目标登录文件，再单次 accountSnapshot 导航。
+  // 不再以「20s 抓不到 JWT」触发无谓重启，也不在重启后追加 Page.reload——消除多次闪白/重启。
+  const expectUid = r.uid;
+  const targetMeta = pool.readBackupAccountBrief(r.uid);
+  let effect = 'navigate';
+  let profile = null;
+  try { profile = await cdp.waitForProfileUid(expectUid, 15000); } catch (_) {}
+  if (profile || authstate.readActiveUid() === expectUid) {
     try {
-      navOk = await cdp.captureWebappUid(expectUid, {
-        budgetMs: 20000,
-        trigger: async () => { await cdp.navigateToAccount(targetMeta || { uid: r.uid, nickname: r.nickname }); },
-      });
-    } catch (_) { navOk = false; }
-    if (!navOk) {
-      effect = 'restart';
-      try {
-        const { restartClient } = require('./client.js');
-        await restartClient({ appBin: process.env.WD_APP_BIN, cdpPort: CDP_PORT, log: (m) => log('switch', m) });
-        cdp.forceReconnect();
-        await cdp.waitInjected(60000);
-        let ok = false;
-        try { ok = await authstate.waitForUid(expectUid, 20000); } catch (_) {}
-        if (!ok) { try { ok = await cdp.verifyWebappUid(expectUid); } catch (_) {} }
-        effect = ok ? 'restart-verified' : 'restart';
-      } catch (e) {
-        return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect: 'restart-failed', note: '已写入凭据；请手动重启 WorkBuddy 使其生效（' + e.message + '）' };
-      }
+      await cdp.navigateToAccount(profile || targetMeta || { uid: r.uid, nickname: r.nickname });
+      effect = 'navigate';
+    } catch (e) {
+      // 导航异常时不重启客户端，单次 reload 兜底（保留已写入的目标凭据）
+      try { await cdp.reload(); effect = 'reload'; } catch (_) { effect = 'navigate-failed'; }
+      log('switch', `账号快照导航失败，已改单次刷新: ${e.message}`);
     }
-    // 目标身份就绪后尝试落地置顶队列（失败留队列静默降级）
-    try { await sessionMaint.pinsFlush(cdp); } catch (_) {}
-    return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
- 
+  } else {
+    // 主进程确实未读到新登录文件（或 CDP 未连接）：只重启客户端一次，不再追加 reload
+    effect = 'restart';
+    try {
+      const { restartClient } = require('./client.js');
+      await restartClient({ appBin: process.env.WD_APP_BIN, cdpPort: CDP_PORT, log: (m) => log('switch', m) });
+      cdp.forceReconnect();
+      await cdp.waitInjected(60000);
+      let ok = false;
+      try { ok = !!(await cdp.waitForProfileUid(expectUid, 20000)); } catch (_) {}
+      if (!ok) { try { ok = await authstate.waitForUid(expectUid, 10000); } catch (_) {} }
+      effect = ok ? 'restart-verified' : 'restart';
+    } catch (e) {
+      return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, effect: 'restart-failed', note: '已写入凭据；请手动重启 WorkBuddy 使其生效（' + e.message + '）' };
+    }
+  }
+  // 目标身份就绪后尝试落地置顶队列（失败留队列静默降级）
+  try { await sessionMaint.pinsFlush(cdp); } catch (_) {}
+
+  // 会话保留 + 记忆迁移：身份已生效，会话同步后台进行（进度仍经 switchTask 上报面板），
+  // 不再让用户等完整量复制才看到新账号；失败不阻断切换。
+  let keep = null, mem = null;
+  if (before && before.uid) {
+    try { keep = await sessionKeep.preserveSessions(before.uid, r.uid, 0, switchTaskProgress); } // 0 = 源账号全量；进度实时上报面板
+    catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; log('switch', `会话保留异常: ${e.message}`); }
+    if (taskMine) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
+    try {
+      sessionKeep.historyAppend({
+        from: before.uid, fromNickname: before.nickname,
+        to: r.uid, toNickname: r.nickname,
+        copied: keep.copied || 0, skipped: keep.skipped || 0, failed: keep.failed || 0,
+        reason: keep.reason || null, trigger: 'switch',
+      });
+    } catch (_) {}
+    try { mem = memoryKeep.migrateMemory(before.uid, r.uid); }
+    catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
+    if (taskMine) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
+  }
+  return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
 }
 
 const VERSION = (() => { try { return require('../package.json').version; } catch (_) { return '0.0.0'; } })();
@@ -238,8 +237,9 @@ function scheduleBackup(why) {
   backupTimer = setTimeout(() => {
     backupTimer = null;
     const r = pool.backupCurrent(why);
-    // 新登录写入备份后，立即清掉旧令牌内存缓存、健康巡检缓存与当天签到失败记录（否则重登仍显示失效）
-    if (r && r.uid) { keyring.invalidateMem(r.uid); health.invalidate(r.uid); checkin.invalidate(r.uid); }
+    // 凭据字节真实变化才清缓存：例行轮询字节未变时清缓存会让面板短暂回到「健康」，
+    // 下一轮巡检拿到 401 再翻成「令牌失效」，产生「先正常后失效」的假健康闪烁。
+    if (r && r.uid && r.changed) { keyring.invalidateMem(r.uid); health.invalidate(r.uid); checkin.invalidate(r.uid); }
   }, 1500);
 }
 pool.backupCurrent('boot');
@@ -266,8 +266,10 @@ pool.startWatching(scheduleBackup);
     switchInFlight = (async () => {
       try {
         return await withUidLock('#store', async () => {
-          let keep = t.keep || null;
-          if (t.phase !== 'keep-done' && t.phase !== 'mem-done') {
+          // 始终跑一次幂等复核：血缘命中会逐条校验目标 DB 行与 jsonl，官方删掉的副本自动重补；
+          // 不再因 phase==='keep-done' 直接跳过导致中断/删副本后永久缺会话
+          let keep = null;
+          {
             try { keep = await sessionKeep.preserveSessions(t.srcUid, t.dstUid, 0, switchTaskProgress); }
             catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; }
             if (switchTask && switchTask.taskId === t.taskId) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
@@ -346,7 +348,8 @@ const handlers = {
     const accounts = pool.listAccounts().map((a) => {
       const st = checkin.stateFor(a.uid);
       const h = health.peekHealth(a.uid);
-      let healthStatus = 'ok';
+      // 巡检前不冒充「健康」：首轮巡检/缓存失效期间显示「待巡检」，避免假健康后翻失效
+      let healthStatus = h ? 'ok' : 'unknown';
       if (a.missing) healthStatus = 'no_backup';
       else if (st && !st.ok && /401|令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(st.reason || '')) healthStatus = 'auth_failed';
       else if (h && (h.status === 'auth_failed' || h.expired)) healthStatus = 'auth_failed';

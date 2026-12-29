@@ -18,6 +18,17 @@ const APP_AUTH_FILE = pp.appAuthFile();
 
 function isEnv(v) { return !!v && typeof v === 'object' && v.$wbEncrypted === 1 && typeof v.envelope === 'string'; }
 
+// 令牌域必须与 JWT iss 一致（扩展层多为 codebuddy.cn，应用级原生登录多为 workbuddy.cn），
+// 硬编码 workbuddy.cn 会让转换账号的 x-domain 与签发域漂移，签到/健康接口易被拒
+function domainFromJwt(token) {
+  try {
+    const p = JSON.parse(Buffer.from(String(token || '').split('.')[1] || '', 'base64').toString('utf8'));
+    const m = String(p.iss || '').match(/(workbuddy|codebuddy)\.(ai|cn)/i);
+    if (m) return `www.${m[1]}.${m[2]}`.toLowerCase();
+  } catch (_) {}
+  return '';
+}
+
 function convert({ uid, nickname, extJson, appTemplate }) {
   if (!isEnv(appTemplate.auth && appTemplate.auth.accessToken)) return { ok: false, reason: '应用级模板缺少信封（先让客户端正常登录一次）' };
   // 取钥/信封解析都可能抛（客户端未运行、信封损坏）——契约是「任何一步失败返回 {ok:false}」，不外抛
@@ -55,7 +66,7 @@ function convert({ uid, nickname, extJson, appTemplate }) {
     refreshToken: refresh ? keyring.sealValue(refresh, tmplRefresh, key) : undefined,
     tokenType: 'Bearer',
     sessionState: (extAuth.sessionState || appTemplate.auth && appTemplate.auth.sessionState || ''),
-    domain: 'www.workbuddy.cn',
+    domain: domainFromJwt(access) || extAuth.domain || (appTemplate.auth && appTemplate.auth.domain) || 'www.workbuddy.cn',
     lastRefreshTime: String(now),
     expiresAt: String(now + expiresIn * 1000),
     refreshExpiresAt: refreshExpiresIn ? String(now + refreshExpiresIn * 1000) : undefined,

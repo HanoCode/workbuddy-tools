@@ -1912,6 +1912,7 @@ function renderSettings() {
       [60, 300, 900, 1800].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.autoSwitchCooldownSec) === v ? ' selected' : '') + '>' + (v >= 60 ? (v / 60) + ' 分钟' : v + ' 秒') + '</option>'; }).join('') + '</select></span></div>' +
         '<div class="setrow"><span class="k">手动同步上限 <span class="s2 d">「会话」页手动同步条数；切换时全量复制源账号会话</span></span><span class="ctl"><select id="wd-s-keep">' +
       [10,30,50,100].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.keepLimit) === v ? ' selected' : '') + '>' + v + ' 条</option>'; }).join('') + '</select></span></div>' +
+    '<div class="setrow"><span class="k">操作确认提示 <span class="d">切换/停用账号的确认弹窗；已勾选「不再提示」时可在此恢复</span></span><span class="ctl"><button class="btn ghost" id="wd-s-reset-hints">' + (swSkipConfirm() ? '恢复切换确认' : '已开启') + '</button></span></div>' +
     '</div>';
   // -- 客户端 --
   var client = '<div class="group set">' +
@@ -2028,6 +2029,14 @@ function renderSettings() {
         btn.disabled = false; btn.textContent = '检查更新';
         toast('检查更新失败：' + ((e && e.message) || '网络错误'), false);
       });
+  });
+  q('#wd-s-reset-hints').addEventListener('click', function(){
+    try {
+      localStorage.removeItem(SW_SKIP_CONFIRM_KEY);
+      localStorage.removeItem('wd-skip-disable-confirm');
+    } catch(_){}
+    toast('已恢复切换与停用确认提示', true);
+    renderSettings();
   });
   q('#wd-s-auto').addEventListener('click', function(){
     if (!cfg.autoCheckin && licLocked()) { licNudge('自动签到'); return; }
@@ -2871,7 +2880,7 @@ function swMiniProgress(p) {
   if (tEl) tEl.textContent = swMiniFmt(swMini.label, Math.round((Date.now() - swMini.t0) / 1000));
 }
 function swMiniStart(m, label) {
-  if (swMini || m.style.display === 'none') return;
+  if (swMini || (m.style.display === 'none' && m.dataset.swHidden !== '1')) return;
   m.style.display = 'none';
   var t0 = Date.now();
   var chip = document.createElement('div'); chip.className = 'wd-swmini';
@@ -2885,7 +2894,7 @@ function swMiniStart(m, label) {
   chip.addEventListener('click', function(){
     clearInterval(timer);
     chip.remove();
-    m.style.display = '';
+    if (m.dataset.swHidden !== '1') m.style.display = '';
     if (swMini && swMini.chip === chip) swMini = null;
   });
   root.appendChild(chip);
@@ -2918,21 +2927,41 @@ function swModalProgress(m, p) {
   var bar = el.querySelector('#wd-sw-prog-bar'); if (bar) bar.style.width = pct + '%';
   var t = el.querySelector('#wd-sw-prog-t'); if (t) t.textContent = '同步会话 ' + done + '/' + p.total + '（复制 ' + (p.copied||0) + ' · 跳过 ' + (p.skipped||0) + (p.failed ? ' · 失败 ' + p.failed : '') + '）';
 }
+var SW_SKIP_CONFIRM_KEY = 'wd-skip-switch-confirm';
+function swSkipConfirm(){ try { return localStorage.getItem(SW_SKIP_CONFIRM_KEY) === '1'; } catch(_){ return false; } }
+function swSkipConfirmSet(v){ try { localStorage.setItem(SW_SKIP_CONFIRM_KEY, v ? '1' : '0'); } catch(_){} }
 function switchFlow(id, btn, opts) {
   opts = opts || {};
+  var a = state.accounts.filter(function(x){ return x.id === id; })[0];
+  if (swSkipConfirm()) {
+    // 勾选「下次不再提示」后直接切换，不再弹确认框；隐藏占位承载既有进度胶囊与结果收尾
+    var hidden = document.createElement('div');
+    hidden.dataset.swHidden = '1';
+    hidden.style.display = 'none';
+    hidden.innerHTML = '<div class="bb"></div><div class="bf"></div><div class="steps" id="wd-sw"></div>';
+    root.appendChild(hidden);
+    toast('正在切换到「' + (a ? a.nickname : id) + '」…', true);
+    runSwitch(id, opts, hidden);
+    return;
+  }
   var reloginHint = opts.relogin
     ? '<div class="hint" style="margin-bottom:9px;color:var(--wo-t)">该账号令牌已失效：切换后客户端将进入登录页，请<b>手动完成登录</b>；登录成功后会自动备份入池（无需其他操作）。</div>'
     : '';
-  var a = state.accounts.filter(function(x){ return x.id === id; })[0];
   var m = openModal((opts.relogin ? '重新登录 · ' : '切换到「') + esc(a ? a.nickname : id) + (opts.relogin ? '' : '」'),
     reloginHint +
-    '<div class="hint" style="margin-bottom:12px">将执行：备份当前 → 写入目标凭据 → 会话保留（全量复制源账号会话）+ 记忆迁移 → 页面导航生效（必要时自动重启客户端）；耗时视会话量而定（大账号全量同步可能数分钟），聊天记录与记忆跟随切换；中途退出也会在后台补同步。</div>' +
+    '<div class="hint" style="margin-bottom:12px">将执行：备份当前 → 写入目标凭据 → 会话保留（后台全量复制源账号会话）+ 记忆迁移 → 页面导航生效（必要时自动重启客户端）；不阻塞使用，中途退出也会在后台补同步。</div>' +
     '<div class="steps" id="wd-sw"></div>',
-    '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--wt2);margin-right:auto"><input type="checkbox" checked> 下次不再提示</label>' +
+    '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--wt2);margin-right:auto"><input type="checkbox" id="wd-sw-skip"> 下次不再提示</label>' +
     '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-sw-go">开始切换</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
-  m.querySelector('#wd-sw-go').addEventListener('click', function(){
-    var go = m.querySelector('#wd-sw-go'); go.disabled = true;
+  m.querySelector('#wd-sw-skip').addEventListener('change', function(){ swSkipConfirmSet(this.checked); });
+  m.querySelector('#wd-sw-go').addEventListener('click', function(){ runSwitch(id, opts, m); });
+}
+function runSwitch(id, opts, m) {
+  opts = opts || {};
+  var a = state.accounts.filter(function(x){ return x.id === id; })[0];
+  {
+    var go = m.querySelector('#wd-sw-go'); if (go) go.disabled = true;
     var swLabel = '切换' + (opts.relogin ? '' : '到「' + (a ? a.nickname : id) + '」');
     // 运行期：锁遮罩、X 与「取消」都转为最小化（daemon 侧任务无法取消，不能让用户误以为已中止）
     m._locked = true;
@@ -3020,7 +3049,7 @@ function switchFlow(id, btn, opts) {
         m.querySelector('[data-x3]').addEventListener('click', closeModal);
       });
     function step(n, t){ return '<div class="step"><span class="sic">' + n + '</span><div><div class="st">' + esc(t) + '</div></div></div>'; }
-  });
+  }
 }
 /* ---------------- 重新登录当前账号（令牌失效 → 重启客户端进登录页） ---------------- */
 function goLoginFlow(id) {

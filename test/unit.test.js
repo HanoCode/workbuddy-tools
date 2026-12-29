@@ -732,4 +732,15 @@ test('令牌失效判定与官方 UA 版本对齐 health.js 收紧口径/动态�
   const health = fs.readFileSync(path.join(root, 'daemon', 'health.js'), 'utf8');
   const needle = '令牌(已)?(失效|过期|无效)';
   assert.ok(adapterSrc.includes(needle) && daemon.includes(needle) && health.includes(needle));
+  const keyring = fs.readFileSync(path.join(root, 'daemon', 'keyring.js'), 'utf8');
+  assert.ok(keyring.includes(needle), '刷新失效口径与巡检/适配器一致，避免误判粘连态');
+  assert.ok(!/\/令牌\|token\.\*\(失效\|过期\|无效\)\|未登录\/i/.test(keyring), '不再使用过宽的裸令牌文案判定');
+});
+
+test('缓存时序：凭据字节未变不清健康缓存，巡检前不冒充健康', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const daemon = fs.readFileSync(path.join(__dirname, '..', 'daemon', 'daemon.js'), 'utf8');
+  assert.ok(/if \(r && r\.uid && r\.changed\) \{ keyring\.invalidateMem/.test(daemon), '仅凭据真实变化才清缓存');
+  assert.ok(/let healthStatus = h \? 'ok' : 'unknown';/.test(daemon), '巡检缓存未命中时显示待巡检而非健康');
 });

@@ -45,6 +45,7 @@ class CdpChannel {
     this.targetUrl = '';
     this.stopped = false;
     this.reconnectTimer = null;
+    this.injectChain = Promise.resolve(); // 串行化注入：connect 延时注入与 page-load 注入不并发重刷面板
     this.epoch = 0; // 每次 stop/forceReconnect 递增：陈旧 WS 的 onclose 与旧 start 循环一律失效
   }
 
@@ -152,22 +153,18 @@ class CdpChannel {
     } catch (e) { this.log(`性能浮层隐藏失败: ${e.message}`); return false; }
   }
 
-  // 注入面板：两步（先清理旧实例再注入），带挂载校验与重试。
-  // 若页面里有陈旧代际的面板实例（旧版注入残留，其孤儿定时器会复活旧 root），
-  // 先整页 reload 根除——page-load 事件随后会重新走本方法注入全新实例。
+  // 注入面板：两步（先清理旧实例与孤儿定时器再注入），带挂载校验与重试。
+  // 串行化：connect 延时注入与 page-load 注入不并发执行，避免反复移除 #wd-root 造成面板闪烁；
+  // 陈旧代际实例直接清理后重注（不再整页 reload 增加一次无谓闪白）。
   async inject(reason = 'manual', attempt = 0) {
+    const run = () => this.injectOnce(reason, attempt);
+    const next = this.injectChain.then(run, run);
+    this.injectChain = next.then(() => {}, () => {});
+    return next;
+  }
+
+  async injectOnce(reason = 'manual', attempt = 0) {
     if (!this.connected) return false;
-    try {
-      const stale = await this.send('Runtime.evaluate', {
-        expression: `[...document.querySelectorAll('#wd-root')].some(function(r){ try { return String(r.getAttribute('data-epoch')||'') !== String(window.__wdPanelEpoch||''); } catch(_) { return false; } })`,
-        returnByValue: true,
-      });
-      if (stale && stale.result && stale.result.value === true) {
-        this.log('检测到陈旧面板实例，刷新页面根除后重新注入');
-        await this.reload();
-        return false;
-      }
-    } catch (_) {}
     await this.hidePerfMonitor();
     let script;
     try { script = fs.readFileSync(PANEL_FILE, 'utf8'); } catch (e) { this.log(`面板脚本读取失败: ${e.message}`); return false; }
@@ -191,7 +188,7 @@ class CdpChannel {
         }
       } catch (_) {}
     }
-    if (attempt < 2) { await sleep(700); return this.inject(reason + '-retry', attempt + 1); }
+    if (attempt < 2) { await sleep(700); return this.injectOnce(reason + '-retry', attempt + 1); }
     this.injected = false;
     return false;
   }
@@ -208,14 +205,33 @@ class CdpChannel {
     if (!this.connected) throw new Error('CDP 未连接');
     const cur = await this.send('Runtime.evaluate', { expression: 'location.href', returnByValue: true });
     const href = String((cur.result && cur.result.value) || '');
-    const base = href.split('?')[0];
+    const url = new URL(href);
     const snap = JSON.stringify(Object.assign({
       version: 1, type: 'personal', editionType: 'free', isPro: false, isAdmin: false,
       oneidAccountId: '', showDefaultPermission: true,
-    }, account));
-    const url = `${base}?locale=zh-CN&accountSnapshot=${encodeURIComponent(encodeURIComponent(snap))}`;
-    await this.send('Page.navigate', { url });
+    }, account, { savedAt: Date.now() }));
+    url.searchParams.delete('accountSnapshot');
+    url.searchParams.set('accountSnapshot', encodeURIComponent(snap)); // searchParams 再编码一次 = 官方双重编码
+    await this.send('Page.navigate', { url: url.toString() });
     this.log('已导航至账号快照（切号免重启生效）');
+  }
+
+  // 等待渲染层官方 profile 对象变为目标 uid（主进程读到新登录文件的权威信号，原版 readRendererAccountSnapshot 语义）。
+  // 返回匹配到的 profile（含 uid/nickname/type 等快照字段），超时返回 null。
+  async waitForProfileUid(expectedUid, budgetMs = 15000) {
+    const want = String(expectedUid || '');
+    if (!want || !this.connected) return null;
+    const expr = `(async function(){try{var p=globalThis.wb&&globalThis.wb.account&&typeof globalThis.wb.account.profile==='function'?await globalThis.wb.account.profile():null;return p&&p.uid?{uid:String(p.uid),nickname:p.nickname,type:p.type,editionType:p.editionType,enterpriseId:p.enterpriseId,enterpriseName:p.enterpriseName,enterpriseUserName:p.enterpriseUserName,avatarUrl:p.avatarUrl,isPro:p.isPro,isAdmin:p.isAdmin,oneidAccountId:p.oneidAccountId,enableArdotDesign:p.enableArdotDesign,showDefaultPermission:p.showDefaultPermission,href:location.href}:null;}catch(e){return null;}})()`;
+    const deadline = Date.now() + budgetMs;
+    while (Date.now() < deadline) {
+      try {
+        const r = await this.send('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true });
+        const p = r && r.result && r.result.value;
+        if (p && String(p.uid) === want) return p;
+      } catch (_) {}
+      await sleep(400);
+    }
+    return null;
   }
 
   // 校验 webapp 实际使用的账号身份：捕获 Authorization JWT 的 uid。返回 true = 与期望 uid 一致。
@@ -256,8 +272,8 @@ class CdpChannel {
       return false; // 有请求但 uid 不匹配 → 身份未切换
     } finally {
       try { this.ws.removeEventListener('message', onMsg); } catch (_) {}
-      // Network.enable 必须关掉：否则网络事件永久流经主 WS，每条消息都白付一次同步 JSON.parse
-      try { await this.send('Network.disable'); } catch (_) {}
+      // 保持 Network 开启：cdp.connect() 本就 Network.enable，关闭会导致 onMessage 的
+      // network-auth 备份回调停摆，切号后新令牌只能等 60s 轮询才入池（拖累签到/健康态）。
     }
   }
 

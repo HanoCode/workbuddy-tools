@@ -19,3 +19,8 @@ temp/logo-candidates.html
 # 激活码签发密钥（绝不入库）
 sbin/mint/
 *.pem
+
+temp/
+
+.zcode/
+
