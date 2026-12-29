@@ -18,7 +18,7 @@ const crypto = require('node:crypto');
 const { DATA_DIR, log, atomicWrite, readJson } = require('./core.js');
 
 // 作者发版前把 sbin/mint-code.js keygen 打印的公钥（SPKI DER base64）粘贴于此；留空 = 此构建不启用激活门
-const EMBEDDED_PUBKEY = '';
+const EMBEDDED_PUBKEY = 'MCowBQYDK2VwAyEAYby1JeRYX6O01xvWD4vba/MDiOdHZ4CAEhDm/vZ3ClA='; // 激活门已启用（2026-12-29 keygen；私钥在 sbin/mint/，已 gitignore，务必离线备份）
 
 const LICENSE_FILE = path.join(DATA_DIR, 'license.json');
 const EPOCH_MS = Date.UTC(2026, 0, 1); // iat 以天计的自定义纪元（u16 可表达至 2205 年）
@@ -29,7 +29,11 @@ let cached = null; // 已激活且验签通过的 payload（对象）；未激�
 let listeners = []; // 激活状态变更回调（daemon 用于激活后立即补跑一轮自动化）
 
 // ---- 公钥来源：env 优先（测试/多实例），其次内嵌（发版构建） ----
-function pubkeyB64() { return String(process.env.WD_LICENSE_PUBKEY || EMBEDDED_PUBKEY || '').trim(); }
+function pubkeyB64() {
+  // env 显式设置（含空串）即覆盖内嵌公钥：测试用空串模拟「公钥未配置」的 fail-open
+  const env = process.env.WD_LICENSE_PUBKEY;
+  return String(env !== undefined ? env : (EMBEDDED_PUBKEY || '')).trim();
+}
 function configured() { return !!pubkeyB64(); }
 function pubkeyObject() {
   const b64 = pubkeyB64();

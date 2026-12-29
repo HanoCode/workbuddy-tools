@@ -244,6 +244,15 @@ console.log('OK');
 
 test('scheduler: runOnce 两分支均正常返回（回归：ReferenceError state is not defined）', async () => {
   const scheduler = require('../daemon/scheduler.js');
+  // 激活门已随源码内嵌公钥启用：tick 分支的签到门在未激活时会先报「自动化需激活」。
+  // 本测试要测的是 autoCheckin 门本身 → 注入测试公钥并激活（pro 语义）
+  const crypto = require('node:crypto');
+  const lic = require('../daemon/license.js');
+  const mint = require('../sbin/mint-code.js');
+  const { privateKey, publicKey } = crypto.generateKeyPairSync('ed25519');
+  const savedPub = process.env.WD_LICENSE_PUBKEY;
+  process.env.WD_LICENSE_PUBKEY = publicKey.export({ type: 'spki', format: 'der' }).toString('base64');
+  assert.strictEqual(lic.activate(mint.mintCode(privateKey, { batch: 'regression' })).ok, true, '测试前置：激活应成功');
   scheduler.saveConfig({ autoCheckin: true });
   const r1 = await scheduler.runOnce('manual');
   assert.strictEqual(r1.ok, true, '签到分支应返回 ok=true 而非抛 ReferenceError');
@@ -255,4 +264,5 @@ test('scheduler: runOnce 两分支均正常返回（回归：ReferenceError stat
   assert.strictEqual(r2.ok, true);
   assert.strictEqual(r2.skippedCheckin, '自动签到已关闭');
   scheduler.saveConfig({ autoCheckin: true });
+  process.env.WD_LICENSE_PUBKEY = savedPub;
 });

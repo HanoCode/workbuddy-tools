@@ -25,8 +25,9 @@ const mint = require('../sbin/mint-code.js');
 function mintLocal(opts) { return mint.mintCode(privateKey, opts); }
 
 test('fail-open：公钥未配置 → 全功能放行、激活 UI 不出现', () => {
+  // 源码已内嵌真公钥（激活门启用）：显式空串 env 覆盖内嵌值来模拟「未配置」构建
   const saved = process.env.WD_LICENSE_PUBKEY;
-  delete process.env.WD_LICENSE_PUBKEY;
+  process.env.WD_LICENSE_PUBKEY = '';
   try {
     assert.strictEqual(lic.configured(), false);
     assert.strictEqual(lic.isPro(), true, '未配置公钥 = 未启用激活门，必须放行（源码自建不受限）');
@@ -34,6 +35,15 @@ test('fail-open：公钥未配置 → 全功能放行、激活 UI 不出现', ()
     assert.strictEqual(st.configured, false);
     assert.strictEqual(st.active, true);
     assert.ok(st.deviceCode && /^[0-9A-Z]{4}-[0-9A-Z]{4}$/.test(st.deviceCode), '设备码固定为 Crockford XXXX-XXXX');
+  } finally { process.env.WD_LICENSE_PUBKEY = saved; }
+});
+
+test('armed：env 未设置时使用内嵌公钥 → configured 且未激活则 Pro 门生效', () => {
+  const saved = process.env.WD_LICENSE_PUBKEY;
+  delete process.env.WD_LICENSE_PUBKEY; // 用内嵌 EMBEDDED_PUBKEY
+  try {
+    assert.strictEqual(lic.configured(), true, '源码内嵌公钥 = 激活门已启用');
+    assert.strictEqual(lic.isPro(), false, '未激活时 isPro=false（PRO_PATHS 被拦）');
   } finally { process.env.WD_LICENSE_PUBKEY = saved; }
 });
 
