@@ -9,7 +9,15 @@ OUT="$DIR/dist"
 PLATFORMS="darwin win64 linux"
 mkdir -p "$OUT"
 STAGE_ROOT="$(mktemp -d)"
-trap 'rm -rf "$STAGE_ROOT"' EXIT
+# 某些 Windows 沙箱会拦截 rm -rf 临时目录；清理失败不阻断产物生成
+trap 'rm -rf "$STAGE_ROOT" 2>/dev/null || true' EXIT
+
+# 跨平台 SHA-256（Git Bash 无 shasum，优先 sha256sum）
+sha256_file() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | awk '{print $1}';
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | awk '{print $1}';
+  else python3 -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$1"; fi
+}
 
 echo "→ 打包 v${VERSION}（${PLATFORMS}）"
 for PLATFORM in $PLATFORMS; do
@@ -37,6 +45,8 @@ for name in ('Start', 'Stop', 'Status'):
     text = (src / f).read_bytes().decode('utf-8-sig').replace('\r\n', '\n')
     text = text.replace('cd /d "%~dp0.."', 'cd /d "%~dp0"', 1)
     (dst / f).write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
+# 根目录静默无窗入口（供双击与安装器快捷方式使用；scripts/ 内同名 VBS 保留）
+(dst / 'Start-WorkBuddy-Tools.vbs').write_bytes((src / 'Start-WorkBuddy-Tools-Hidden.vbs').read_bytes())
 PY
   else
     for c in start stop status; do
@@ -77,7 +87,7 @@ PY
 
 for PLATFORM in $PLATFORMS; do
   NAME="WorkBuddy-Tools-$VERSION-$PLATFORM"
-  SHA=$(shasum -a 256 "$OUT/$NAME.zip" | awk '{print $1}')
+  SHA=$(sha256_file "$OUT/$NAME.zip")
   echo "$SHA  $NAME.zip" > "$OUT/$NAME.zip.sha256"
   echo "✓ $OUT/$NAME.zip  ($(du -h "$OUT/$NAME.zip" | awk '{print $1}'))"
   echo "  SHA-256: $SHA"
@@ -140,7 +150,7 @@ fi
 # 对齐原版：工作入口是 WorkBuddy 右下角的注入面板，不主动打开浏览器状态页。
 # wdctl.sh start 已等待注入并主动补注；这里只在仍未注入时给出诊断提示（/console 仅作排障入口）。
 if [ -z "${WORKBUDDY_TOOLS_NO_OPEN:-}" ]; then
-  if ! curl -fsS -m 1 "http://127.0.0.1:47832/api/status" 2>/dev/null | grep -q '"injected":true'; then
+  if ! curl --noproxy '*' -fsS -m 1 "http://127.0.0.1:47832/api/status" 2>/dev/null | grep -q '"injected":true'; then
     echo "✗ 面板尚未注入 WorkBuddy；排障见 http://127.0.0.1:47832/console 与 $LOG"
     /usr/bin/osascript -e 'display notification "面板未注入 WorkBuddy，详见状态页排障" with title "WorkBuddy Tools"' >/dev/null 2>&1 || true
     activate_target_app
@@ -206,8 +216,47 @@ PY
   ln -sfn /Applications "$STAGE_ROOT/dmg/Applications"
   rm -f "$DMG"
   hdiutil create -volname "WorkBuddy-Tools-$VERSION" -srcfolder "$STAGE_ROOT/dmg" -ov -format UDZO "$DMG" >/dev/null
-  SHA=$(shasum -a 256 "$DMG" | awk '{print $1}')
+  SHA=$(sha256_file "$DMG")
   echo "$SHA  ${DMG##*/}" > "$DMG.sha256"
   echo "✓ $DMG  ($(du -h "$DMG" | awk '{print $1}'))"
   echo "  SHA-256: $SHA"
+fi
+
+# ---- Windows .exe 安装程序（Inno Setup 6；无编译器则不阻断便携 zip）----
+EXE="$OUT/WorkBuddy-Tools-$VERSION-win64-setup.exe"
+ISCC=""
+if command -v iscc >/dev/null 2>&1; then
+  ISCC="$(command -v iscc)"
+else
+  for c in "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "/c/Program Files/Inno Setup 6/ISCC.exe" "${LOCALAPPDATA:-}/Programs/Inno Setup 6/ISCC.exe"; do
+    if [ -f "$c" ]; then ISCC="$c"; break; fi
+  done
+fi
+if [ -n "$ISCC" ] && [ -f "$DIR/scripts/build-win-installer.iss" ]; then
+  WIN_STAGE="$STAGE_ROOT/WorkBuddy-Tools-$VERSION-win64"
+  if command -v cygpath >/dev/null 2>&1; then
+    WIN_STAGE="$(cygpath -w "$WIN_STAGE")"
+    WIN_OUT="$(cygpath -w "$OUT")"
+  else
+    WIN_OUT="$OUT"
+  fi
+  ISS="$STAGE_ROOT/WorkBuddy-Tools-$VERSION-win64-setup.iss"
+  python3 - "$DIR/scripts/build-win-installer.iss" "$ISS" "$VERSION" "$WIN_STAGE" "$WIN_OUT" <<'PY'
+import sys
+from pathlib import Path
+src, dst, version, stage, out = sys.argv[1:6]
+text = Path(src).read_text(encoding='utf-8')
+for k, v in (('{{VERSION}}', version), ('{{STAGE}}', stage.replace('/', '\\')), ('{{OUT}}', out.replace('/', '\\'))):
+    text = text.replace(k, v)
+Path(dst).write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
+PY
+  rm -f "$EXE"
+  if "$ISCC" "$ISS" >/dev/null; then
+    SHA=$(sha256_file "$EXE")
+    echo "$SHA  ${EXE##*/}" > "$EXE.sha256"
+    echo "✓ $EXE  ($(du -h "$EXE" | awk '{print $1}'))"
+    echo "  SHA-256: $SHA"
+  else
+    echo "（Inno Setup 编译失败，跳过 .exe；便携 zip 仍可用）"
+  fi
 fi

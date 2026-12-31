@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const http = require('node:http');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { DATA_DIR, log } = require('./core.js');
+const { DATA_DIR, log, nodeFlags } = require('./core.js');
 
 const PROBE_PORT = Number(process.env.WBSWITCH_PORT || 47832);
 const PROBE_INTERVAL_MS = 15 * 1000;
@@ -102,7 +102,14 @@ function startDaemon() {
   const out = fs.openSync(LOG_FILE, 'a');
   lastStart = Date.now();
   probeFails = 0;
-  child = spawn(process.execPath, [DAEMON], { env: process.env, stdio: ['ignore', out, out] });
+  // Windows/Linux 客户端以 dev 模式拉起（NODE_ENV=development 保住 CDP 端口），
+  // daemon 必须同域读写 ~/.workbuddy/auth/workbuddy-desktop-dev.info；
+  // 自启（schtasks/systemd → watchdog）不继承 shell 环境，否则重启后两端凭据域错开导致「未登录」。
+  // macOS 客户端经 LaunchServices 以普通模式启动，daemon 保持普通域。
+  const devEnv = process.platform === 'win32' || process.platform === 'linux';
+  const env = devEnv ? { ...process.env, NODE_ENV: 'development' } : process.env;
+  // Node 22.5~22.12 需 --experimental-sqlite 才能加载 node:sqlite，缺 flag 会启动即崩并无限重启
+  child = spawn(process.execPath, [...nodeFlags(), DAEMON], { env, stdio: ['ignore', out, out], windowsHide: true });
   wlog(`daemon 已拉起 pid=${child.pid}`);
   child.on('exit', (code, signal) => {
     child = null;
@@ -126,7 +133,14 @@ function shutdown(why) {
   stopping = true;
   wlog(`收到停止信号（${why}），结束 daemon…`);
   try { fs.writeFileSync(STOP_FILE, String(Date.now())); } catch (_) {}
-  const finish = () => { cleanup(); try { fs.unlinkSync(STOP_FILE); } catch (_) {} process.exit(0); };
+  const finish = () => {
+    cleanup();
+    // Windows 下 child.kill('SIGTERM') 是 TerminateProcess，daemon 的退出钩子不会执行；
+    // 仅清理 PID 已不存在的陈旧 daemon.lock，避免下次启动被误判已有实例。
+    try { const p = daemonLockPid(); if (p && !alive(p)) fs.unlinkSync(DAEMON_LOCK); } catch (_) {}
+    try { fs.unlinkSync(STOP_FILE); } catch (_) {}
+    process.exit(0);
+  };
   if (!child) return finish();
   try { child.kill('SIGTERM'); } catch (_) {}
   const t = setTimeout(() => { try { child && child.kill('SIGKILL'); } catch (_) {} finish(); }, 5000);

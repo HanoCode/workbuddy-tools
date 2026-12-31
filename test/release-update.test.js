@@ -36,6 +36,7 @@ test('release-updater: pickAsset 按平台与形态选包（伴生 .sha256 不�
     { name: 'WorkBuddy-Tools-0.5.0-darwin.dmg', url: 'https://x/dmg' },
     { name: 'WorkBuddy-Tools-0.5.0-darwin.zip', url: 'https://x/darwin.zip' },
     { name: 'WorkBuddy-Tools-0.5.0-win64.zip', url: 'https://x/win.zip' },
+    { name: 'WorkBuddy-Tools-0.5.0-win64-setup.exe', url: 'https://x/win.exe' },
     { name: 'WorkBuddy-Tools-0.5.0-linux.zip', url: 'https://x/linux.zip' },
     { name: 'WorkBuddy-Tools-0.5.0-darwin.dmg.sha256', url: 'https://x/sha' },
   ];
@@ -43,6 +44,7 @@ test('release-updater: pickAsset 按平台与形态选包（伴生 .sha256 不�
   assert.strictEqual(ru.pickAsset(r, { platform: 'darwin', form: 'app' }).name, 'WorkBuddy-Tools-0.5.0-darwin.dmg');
   assert.strictEqual(ru.pickAsset(r, { platform: 'darwin', form: 'dir' }).name, 'WorkBuddy-Tools-0.5.0-darwin.zip');
   assert.strictEqual(ru.pickAsset(r, { platform: 'win32', form: 'dir' }).name, 'WorkBuddy-Tools-0.5.0-win64.zip');
+  assert.strictEqual(ru.pickAsset(r, { platform: 'win32', form: 'setup' }).name, 'WorkBuddy-Tools-0.5.0-win64-setup.exe');
   assert.strictEqual(ru.pickAsset(r, { platform: 'linux', form: 'dir' }).name, 'WorkBuddy-Tools-0.5.0-linux.zip');
   assert.strictEqual(ru.pickAsset({ assets: [assets[2]] }, { platform: 'linux', form: 'dir' }), null);
   // mac .app 形态优先 dmg，无 dmg 时回落 zip（可解包 dir 方式不支持 app，但选择函数保持确定性）

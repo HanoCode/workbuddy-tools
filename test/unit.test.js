@@ -60,7 +60,8 @@ test('updater: 下载 + apply + rollback + 语法预检 + 验签 + 路径校验'
   fs.writeFileSync(path.join(stage, 'daemon', 'adapter.js'), fs.readFileSync(path.join(ROOT, 'daemon', 'adapter.js'), 'utf8') + '\n// STAGED-MARK\n');
   fs.writeFileSync(path.join(stage, 'daemon', 'staged-new.js'), 'module.exports = 1;\n');
   const archive = path.join(TMP, 'pkg1.tgz');
-  cp.execFileSync('tar', ['-czf', archive, '-C', stage, 'daemon']);
+  // Windows Git Bash 的 tar 会把含盘符的 -czf 目标误当远程 shell，改用相对路径 + cwd
+  cp.execFileSync('tar', ['-czf', 'pkg1.tgz', '-C', stage, 'daemon'], { cwd: TMP });
   const sha = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
   const manifest = {
     version: '9.9.9', url: 'https://example.test/updates/pkg.tgz', sha256: sha,
@@ -143,7 +144,7 @@ const out={};
   fs.writeFileSync(path.join(stage2, 'daemon', 'adapter.js'), fs.readFileSync(path.join(ROOT, 'daemon', 'adapter.js'), 'utf8') + '\n// STAGED-MARK\n');
   fs.writeFileSync(path.join(stage2, 'daemon', 'staged-new.js'), 'function ( {');
   const archive2 = path.join(TMP, 'pkg2.tgz');
-  cp.execFileSync('tar', ['-czf', archive2, '-C', stage2, 'daemon']);
+  cp.execFileSync('tar', ['-czf', 'pkg2.tgz', '-C', stage2, 'daemon'], { cwd: TMP });
   const sha2 = crypto.createHash('sha256').update(fs.readFileSync(archive2)).digest('hex');
   const mf2 = path.join(TMP, 'manifest2.json');
   fs.writeFileSync(mf2, JSON.stringify({ version: '9.9.9', url: 'https://example.test/updates/pkg.tgz', sha256: sha2, files: ['daemon/adapter.js', 'daemon/staged-new.js'] }));

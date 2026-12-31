@@ -24,6 +24,11 @@ DMG_ASSET="$DIR/dist/WorkBuddy-Tools-$VERSION-darwin.dmg"
 if [ -f "$DMG_ASSET" ] && [ -f "$DMG_ASSET.sha256" ]; then
   ASSETS+=("$DMG_ASSET" "$DMG_ASSET.sha256")
 fi
+# Windows .exe 安装程序（pack.sh 在检测到 Inno Setup 时生成；缺失不阻断）
+WIN_SETUP="$DIR/dist/WorkBuddy-Tools-$VERSION-win64-setup.exe"
+if [ -f "$WIN_SETUP" ] && [ -f "$WIN_SETUP.sha256" ]; then
+  ASSETS+=("$WIN_SETUP" "$WIN_SETUP.sha256")
+fi
 
 # Tag：已存在且指向不同提交时报错（tag -f 强移 + 普通 push 会静默失败、远端仍指旧版）
 if git -C "$DIR" rev-parse -q --verify "refs/tags/$TAG" >/dev/null 2>&1; then
@@ -44,16 +49,17 @@ NOTES="$DIR/dist/RELEASE-NOTES-$VERSION.md"
 {
   echo "## WorkBuddy Tools $VERSION"
   echo
-  echo "三平台便携包（纯 Node ≥ 22 零依赖，解压即用；SHA-256 见同名 .sha256）："
+  echo "三平台发布包（纯 Node ≥ 22 零依赖；SHA-256 见同名 .sha256）："
   echo
   echo "| 平台 | 产物 | 启动 | 停止 |"
   echo "|---|---|---|---|"
   echo "| macOS（zip） | \`WorkBuddy-Tools-$VERSION-darwin.zip\` | \`sh start.sh\` | \`sh stop.sh\` |"
   echo "| macOS（dmg 磁盘镜像） | \`WorkBuddy-Tools-$VERSION-darwin.dmg\` | 挂载后复制目录，\`sh start.sh\` | \`sh stop.sh\` |"
-  echo "| Windows | \`WorkBuddy-Tools-$VERSION-win64.zip\` | 双击 \`Start-WorkBuddy-Tools.cmd\` | 双击 \`Stop-WorkBuddy-Tools.cmd\` |"
+  echo "| Windows（安装程序） | \`WorkBuddy-Tools-$VERSION-win64-setup.exe\` | 安装后开始菜单启动（静默无窗、单实例） | 系统设置卸载 |"
+  echo "| Windows（便携 zip） | \`WorkBuddy-Tools-$VERSION-win64.zip\` | 双击 \`Start-WorkBuddy-Tools.cmd\` 或 \`Start-WorkBuddy-Tools.vbs\` | 双击 \`Stop-WorkBuddy-Tools.cmd\` |"
   echo "| Linux | \`WorkBuddy-Tools-$VERSION-linux.zip\` | \`sh start.sh\` | \`sh stop.sh\` |"
   echo
-  echo "Windows 需 Node ≥ 22：优先使用 WorkBuddy 自带运行时，其次 PATH；缺失会给出明确提示。"
+  echo "Windows 需 Node ≥ 22：优先使用 WorkBuddy 自带运行时，其次 PATH；客户端路径自动发现（运行进程/各盘符/注册表），无需手工配置。"
   echo "状态页 \`http://127.0.0.1:47832/console\`；CLI \`node bin/wd.js --help\`。"
   echo
   echo "AGPL-3.0 · 与 WorkBuddy/CodeBuddy 官方无隶属 · 不提供批量注册"

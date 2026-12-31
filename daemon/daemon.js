@@ -242,6 +242,10 @@ function scheduleBackup(why) {
     if (r && r.uid && r.changed) { keyring.invalidateMem(r.uid); health.invalidate(r.uid); checkin.invalidate(r.uid); }
   }, 1500);
 }
+// Windows：dev 调试模式客户端与 daemon 均读 -dev 凭据；首次启动用原普通模式登录补齐，避免重启后显示未登录
+if (process.platform === 'win32') {
+  try { require('./win-auth.js').ensureDevFromNormal(); } catch (_) {}
+}
 pool.backupCurrent('boot');
 pool.startWatching(scheduleBackup);
 

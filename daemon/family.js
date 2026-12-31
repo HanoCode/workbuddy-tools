@@ -7,7 +7,7 @@
 // 安全边界：仅回环；实例令牌只在 daemon 内存中使用，API 响应永不回传。
 const fs = require('node:fs');
 const path = require('node:path');
-const { DATA_DIR, atomicWrite, log } = require('./core.js');
+const { DATA_DIR, atomicWrite, log, nodeFlags } = require('./core.js');
 const pp = require('./platform-paths.js');
 
 const DAEMON_FILE = path.join(__dirname, 'daemon.js');
@@ -78,22 +78,34 @@ async function listStatus() {
   return out;
 }
 
+// 实例 daemon 环境（纯函数，可单测）：按 profile 隔离数据根/应用级凭据/模型配置（同 bin/wdctl.js daemonEnv）。
+// 否则从 CN daemon 启动 AI 实例时会继承其 WD_WB_ROOT 等变量，落到 CN 的 ~/.workbuddy 串端。
+function instanceEnv(entry) {
+  const wbRoot = pp.wbRootFor(entry.id);
+  return {
+    ...process.env,
+    NODE_ENV: 'development',
+    WD_CLIENT_PROFILE: entry.id,
+    WD_DATA_DIR: entry.dataDir,
+    WD_AUTH_FILE: entry.authFile || undefined,
+    WD_APP_BIN: entry.appBin || undefined,
+    WD_WB_ROOT: wbRoot,
+    WD_APP_AUTH_DIR: path.join(wbRoot, 'auth'),
+    WD_MODELS_FILE: path.join(wbRoot, 'models.json'),
+    WBSWITCH_PORT: String(entry.apiPort),
+    WBSWITCH_CDP_PORT: String(entry.cdpPort),
+  };
+}
+
 // 启动实例 daemon（同仓库代码 + 实例专属 env），最多等 12s 就绪
 async function startInstance(entry) {
   const st = await statusOf(entry);
   if (st.running) return { ok: true, already: true };
   fs.mkdirSync(entry.dataDir, { recursive: true });
-  const child = require('node:child_process').spawn(process.execPath, [DAEMON_FILE], {
+  const child = require('node:child_process').spawn(process.execPath, [...nodeFlags(), DAEMON_FILE], {
     cwd: path.join(__dirname, '..'),
-    env: {
-      ...process.env,
-      WD_DATA_DIR: entry.dataDir,
-      WD_AUTH_FILE: entry.authFile || undefined,
-      WD_APP_BIN: entry.appBin || undefined,
-      WBSWITCH_PORT: String(entry.apiPort),
-      WBSWITCH_CDP_PORT: String(entry.cdpPort),
-    },
-    detached: true, stdio: 'ignore',
+    env: instanceEnv(entry),
+    detached: true, stdio: 'ignore', windowsHide: true,
   });
   child.unref();
   atomicWrite(path.join(entry.dataDir, 'workdaddy-lite.pid'), String(child.pid) + '\n', 0o600); // 供 stopInstance 使用
@@ -115,8 +127,16 @@ async function stopInstance(entry) {
   if (live && live.ok && Number(live.pid) && Number(live.pid) !== pid) {
     return { ok: false, error: `端口 ${entry.apiPort} 上是 pid ${live.pid}，与记录 ${pid} 不一致，拒绝误杀` };
   }
-  // 身份核验 2（unix）：pidfile 陈旧且 pid 已被其它进程复用时拒绝 kill
-  if (process.platform !== 'win32') {
+  // 身份核验 2：pidfile 陈旧且 pid 已被其它进程复用时拒绝 kill（Windows 用 CIM 读取命令行）
+  if (process.platform === 'win32') {
+    const cmd = await new Promise((res) => require('node:child_process').execFile('powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-Command',
+        `(Get-CimInstance Win32_Process -Filter "ProcessId=${Number(pid)}" -ErrorAction SilentlyContinue).CommandLine`],
+      { timeout: 4000, windowsHide: true, encoding: 'utf8' }, (err, out) => res(err ? null : String(out || ''))));
+    if (cmd !== null && cmd.trim() && !/daemon[\\/]daemon\.js|watchdog\.js/i.test(cmd)) {
+      return { ok: false, error: `pid ${pid} 已被其它进程占用（${cmd.trim().slice(0, 60)}），拒绝误杀` };
+    }
+  } else {
     const cmd = await new Promise((res) => require('node:child_process').execFile('ps', ['-p', String(pid), '-o', 'command='], { timeout: 3000 }, (err, out) => res(err ? null : String(out || ''))));
     if (cmd !== null && !/daemon[\\/]daemon\.js|watchdog\.js/.test(cmd)) {
       return { ok: false, error: `pid ${pid} 已被其它进程占用（${cmd.slice(0, 60)}），拒绝误杀` };
@@ -164,4 +184,4 @@ async function proxy(entry, rest, method, body) {
   } catch (e) { return { ok: false, error: '实例请求失败: ' + e.message }; }
 }
 
-module.exports = { registry, byId, statusOf, listStatus, tokenFor, startInstance, stopInstance, openClient, proxy };
+module.exports = { registry, byId, statusOf, listStatus, tokenFor, instanceEnv, startInstance, stopInstance, openClient, proxy };

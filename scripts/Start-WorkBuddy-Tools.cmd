@@ -1,33 +1,21 @@
 @echo off
-rem WorkBuddy Tools portable launcher (Windows). ASCII only, pure CRLF.
-rem Locates Node: bundled runtime -> WorkBuddy managed runtime -> PATH.
+rem WorkBuddy Tools silent single-instance launcher (Windows). ASCII only, pure CRLF.
+rem Locates Node: bundled runtime -> WorkBuddy managed runtime -> PATH, then launches hidden via VBS.
 setlocal EnableExtensions
 cd /d "%~dp0.." >nul 2>&1
-rem chcp decoupled from pause: always set UTF-8 output codepage
-chcp 65001 >nul 2>&1
-echo WorkBuddy Tools starting...
+set "ROOT=%CD%"
 set "NODE="
 if exist "%~dp0runtime\node\node.exe" set "NODE=%~dp0runtime\node\node.exe"
 if not defined NODE for /d %%d in ("%USERPROFILE%\.workbuddy\binaries\node\versions\*") do (
   if not defined NODE if exist "%%d\node.exe" set "NODE=%%d\node.exe"
 )
 if not defined NODE set "NODE=node"
-"%NODE%" -v >nul 2>&1
-if errorlevel 1 (
-  echo ERROR: Node.js ^>= 22 not found. Install Node.js 22+ or run beside WorkBuddy.
-  if /i not "%WBSWITCH_NO_PAUSE%"=="1" pause
-  exit /b 1
+set "VBS=%~dp0scripts\Start-WorkBuddy-Tools-Hidden.vbs"
+if not exist "%VBS%" set "VBS=%~dp0Start-WorkBuddy-Tools-Hidden.vbs"
+if exist "%VBS%" (
+  cscript.exe //B //Nologo "%VBS%" "%ROOT%" "%NODE%" start %*
+  exit /b %ERRORLEVEL%
 )
-if not exist "bin\wdctl.js" (
-  echo ERROR: bin\wdctl.js not found. Run this script from the extracted package.
-  if /i not "%WBSWITCH_NO_PAUSE%"=="1" pause
-  exit /b 1
-)
+rem Fallback when VBS is unavailable
 "%NODE%" "bin\wdctl.js" start %*
-set "EXIT_CODE=%ERRORLEVEL%"
-if not "%EXIT_CODE%"=="0" (
-  echo ERROR: launcher exited with code %EXIT_CODE%.
-  echo Log: %APPDATA%\WorkDaddy\daemon-lite.log
-)
-if /i not "%WBSWITCH_NO_PAUSE%"=="1" pause
-exit /b %EXIT_CODE%
+exit /b %ERRORLEVEL%

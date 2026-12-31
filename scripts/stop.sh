@@ -14,6 +14,8 @@ else
   PORT=47832
 fi
 APP_BIN="/Applications/$APP_NAME.app/Contents/MacOS/Electron"
+# pgrep/pkill -f 用 ERE：APP_BIN 中的 '.' 必须转义，否则 .app 的点会匹配任意字符
+APP_BIN_RE="${APP_BIN//./\\.}"
 
 # 进程身份核验：pid 必须确实是本工具的 daemon（防 pidfile 陈旧 / pid 复用误杀）
 is_daemon_pid() {
@@ -55,13 +57,13 @@ if [ "${STOP_NO_CLIENT_RESTART:-0}" = "1" ]; then
   exit 0
 fi
 
-if pgrep -f "$APP_BIN" >/dev/null 2>&1; then
+if pgrep -f "$APP_BIN_RE" >/dev/null 2>&1; then
   osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || true
   for i in $(seq 1 20); do
-    pgrep -f "$APP_BIN" >/dev/null 2>&1 || break
+    pgrep -f "$APP_BIN_RE" >/dev/null 2>&1 || break
     sleep 0.5
   done
-  pkill -f "$APP_BIN" 2>/dev/null || true
+  pkill -f "$APP_BIN_RE" 2>/dev/null || true
   open -a "$APP_NAME"
   echo "✓ $APP_NAME 已以普通模式重启（注入面板已清除）"
 else

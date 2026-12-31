@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { execFile } = require('node:child_process');
-const { log } = require('./core.js');
+const { log, DATA_DIR } = require('./core.js');
 
 const REPO = path.resolve(__dirname, '..');
 const WATCHDOG = path.join(__dirname, 'watchdog.js');
@@ -23,15 +23,27 @@ function plistPath() { return path.join(os.homedir(), 'Library', 'LaunchAgents',
 function unitName() { return `workdaddy-lite-${profileKey()}.service`; }
 function unitPath() { return path.join(os.homedir(), '.config', 'systemd', 'user', unitName()); }
 function winTaskName() { return `WorkDaddyLite-${profileKey()}`; }
+function winEnvFile() { return path.join(DATA_DIR, 'autostart-env.txt'); }
 function winTaskRun() {
-  // 用 cmd /c 注入与当前实例一致的环境变量后启动 watchdog（任务计划不继承 shell 环境）
-  const envs = envPairs();
-  const sets = Object.entries(envs).filter(([k]) => k !== 'PATH').map(([k, v]) => `set "${k}=${v}"`).join(' && ');
-  return `cmd.exe /c ${sets ? sets + ' && ' : ''}"${process.execPath}" "${WATCHDOG}"`;
+  // 经 wscript + autostart-watchdog.vbs（window style 0）隐藏启动：schtasks 直接跑 cmd.exe /c 会每次登录弹可见控制台。
+  // schtasks /TR 路径上限 262 字符，把 9 个环境变量拼进命令行会超限导致创建失败；
+  // 环境写入独立文件（UTF-16LE），命令行只保留 vbs 与 envfile 两个路径。
+  const vbs = path.join(REPO, 'scripts', 'autostart-watchdog.vbs');
+  return `wscript.exe //B //Nologo "${vbs}" "${winEnvFile()}"`;
+}
+// 写自启环境文件：第 1 行 node 路径、第 2 行 watchdog 路径、其余为 KEY=VALUE。
+// UTF-16LE 无 BOM：Windows 中文用户名/含非 ASCII 路径在 VBScript 默认 ANSI 读取下会乱码。
+function writeWinEnvFile() {
+  const file = winEnvFile();
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const lines = [process.execPath, WATCHDOG,
+    ...Object.entries(envPairs()).filter(([k]) => k !== 'PATH').map(([k, v]) => `${k}=${v}`)];
+  fs.writeFileSync(file, Buffer.from(lines.join('\r\n') + '\r\n', 'utf16le'), { mode: 0o600 });
+  return file;
 }
 
 function envPairs() {
-  const keys = ['WD_DATA_DIR', 'WD_AUTH_FILE', 'WD_APP_BIN', 'WD_WB_ROOT', 'WBSWITCH_PORT', 'WBSWITCH_CDP_PORT', 'WD_BOOT_CLIENT'];
+  const keys = ['WD_CLIENT_PROFILE', 'WD_DATA_DIR', 'WD_AUTH_FILE', 'WD_APP_BIN', 'WD_WB_ROOT', 'WD_APP_AUTH_DIR', 'WD_MODELS_FILE', 'WBSWITCH_PORT', 'WBSWITCH_CDP_PORT', 'WD_BOOT_CLIENT'];
   const out = {};
   for (const k of keys) if (process.env[k]) out[k] = process.env[k];
   return out;
@@ -90,7 +102,15 @@ WantedBy=default.target
 }
 
 function run(cmd, args) {
-  return new Promise((resolve) => execFile(cmd, args, { timeout: 15000 }, (err, stdout, stderr) => resolve({ ok: !err, out: String(stdout || '').trim(), err: err ? String(stderr || err.message).slice(0, 300) : '' })));
+  return new Promise((resolve) => {
+    try {
+      const child = execFile(cmd, args, { timeout: 15000, windowsHide: true }, (err, stdout, stderr) =>
+        resolve({ ok: !err, out: String(stdout || '').trim(), err: err ? String(stderr || err.message).slice(0, 300) : '' }));
+      child.on?.('error', (err) => resolve({ ok: false, out: '', err: String(err && err.message || 'spawn error').slice(0, 300) }));
+    } catch (err) {
+      resolve({ ok: false, out: '', err: String(err && err.message || 'spawn error').slice(0, 300) });
+    }
+  });
 }
 
 async function status() {
@@ -150,10 +170,14 @@ async function setEnabled(enabled) {
   if (process.platform === 'win32') {
     const name = winTaskName();
     if (enabled) {
+      const envFile = writeWinEnvFile();
       const r = await run('schtasks', ['/Create', '/F', '/SC', 'ONLOGON', '/TN', name, '/TR', winTaskRun()]);
-      if (!r.ok) return { ok: false, error: 'schtasks 创建失败: ' + r.err };
+      if (!r.ok) {
+        try { fs.unlinkSync(envFile); } catch (_) {}
+        return { ok: false, error: 'schtasks 创建失败: ' + r.err };
+      }
       log('autostart', `开机自启已开启（${name}）`);
-      return { ok: true, enabled: true, task: name };
+      return { ok: true, enabled: true, task: name, envFile };
     }
     const r = await run('schtasks', ['/Delete', '/F', '/TN', name]);
     log('autostart', '开机自启已关闭');
@@ -162,4 +186,4 @@ async function setEnabled(enabled) {
   return { ok: false, error: '当前平台暂不支持自动设置' };
 }
 
-module.exports = { status, setEnabled, plistPath, label };
+module.exports = { status, setEnabled, plistPath, label, winTaskRun, winTaskName, winEnvFile, writeWinEnvFile };

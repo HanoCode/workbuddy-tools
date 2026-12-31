@@ -64,6 +64,11 @@ function readJson(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return fallback; }
 }
 
+// node:sqlite 在 Node 22.5~22.12 需要 --experimental-sqlite；新版为 no-op，Node 24+ 不需要
+function nodeFlags() {
+  return Number(process.versions.node.split('.')[0]) <= 22 ? ['--experimental-sqlite'] : [];
+}
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sha8 = (s) => crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 8);
 const nowStr = () => { const d = new Date(); const p = (n) => String(n).padStart(2, '0'); return `${p(d.getHours())}:${p(d.getMinutes())}`; };
@@ -116,4 +121,4 @@ async function withUidLock(key, fn) {
 }
 function uidLockHeld(key) { return uidLocks.has(String(key || '')); }
 
-module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };
+module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, nodeFlags, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };

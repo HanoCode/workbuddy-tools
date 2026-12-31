@@ -214,3 +214,35 @@ test('G 额度与积分刷新：health 支持 force 跳过 5 分钟缓存，面�
   const serverSrc = fs.readFileSync(path.join(root, 'daemon', 'server.js'), 'utf8');
   assert.ok(serverSrc.includes("url.searchParams.get('refresh') === '1'"));
 });
+
+test('限免额度提示：限宽换行短列表并标出暂无额度数据的活动模型', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'panel', 'panel.js'), 'utf8');
+  assert.match(src, /\.wdtip\{[^}]*white-space:pre-line[^}]*max-width:260px/, 'tooltip 必须限宽并支持换行');
+  const m = src.match(/function freeQuotaTip\(fq, low\)\{[\s\S]*?\n\}/);
+  assert.ok(m, '缺少 freeQuotaTip');
+  const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const state = { freeQuota: { catalog: {
+    promotions: [
+      { modelIds: ['hy4.1-flash'] },
+      { modelIds: ['deepseek-v4.1-flash'] },
+      { modelIds: ['glm-5.3-flash'] },
+    ],
+    caps: [
+      { displayName: 'Hy4.1 flash', freeId: 'hy4.1-flash' },
+      { displayName: 'Deepseek-V4.1-Flash', freeId: 'deepseek-v4.1-flash' },
+      { displayName: 'GLM-5.3-Flash', freeId: 'glm-5.3-flash' },
+    ],
+  } } };
+  const fn = new Function('state', 'esc', m[0] + '; return freeQuotaTip;')(state, esc);
+  const tip = fn({ models: [
+    { model: 'hy4.1-flash', name: 'Hy4.1 flash', remaining: 61 },
+    { model: 'deepseek-v4.1-flash', name: 'Deepseek-V4.1-Flash', remaining: 99 },
+  ] }, 61).replace(/&#10;/g, '\n');
+  assert.deepStrictEqual(tip.split('\n'), [
+    '限免额度 · 最低 61%（2/3 项有数据）',
+    'Hy4.1 flash  61%',
+    'Deepseek-V4.1-Flash  99%',
+    'GLM-5.3-Flash  暂无额度数据',
+  ]);
+  assert.ok(!tip.includes('重置'), '重置时间由 resetTag 单独承担，不重复');
+});

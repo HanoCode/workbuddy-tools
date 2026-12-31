@@ -8,15 +8,21 @@
 set -uo pipefail
 DIR="$(cd "$(dirname "$0")/.." && pwd)"
 PROFILE="${PROFILE:-cn}"
-if [ -z "${WD_DATA_DIR:-}" ]; then
-  if [ "$PROFILE" = "ai" ]; then
-    WD_DATA_DIR="$HOME/Library/Application Support/WorkDaddy-AI-lite"
-    export WBSWITCH_PORT=47836 WBSWITCH_CDP_PORT=9225
-    export WD_AUTH_FILE="$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info"
-  else
-    WD_DATA_DIR="$HOME/Library/Application Support/WorkDaddy"
-  fi
+# AI/CN 官方数据根彼此独立（原版 profiles.js）：不隔离会让 AI 实例读 CN 的会话库/凭据/模型配置
+if [ "$PROFILE" = "ai" ]; then
+  export WD_CLIENT_PROFILE="workbuddy-ai"
+  export WD_WB_ROOT="$HOME/.workbuddy-ai"
+  export WD_AUTH_FILE="${WD_AUTH_FILE:-$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop-ai.info}"
+  export WBSWITCH_PORT="${WBSWITCH_PORT:-47836}" WBSWITCH_CDP_PORT="${WBSWITCH_CDP_PORT:-9225}"
+  WD_DATA_DIR="${WD_DATA_DIR:-$HOME/Library/Application Support/WorkDaddy-AI-lite}"
+else
+  export WD_CLIENT_PROFILE="workbuddy-cn"
+  export WD_WB_ROOT="${WD_WB_ROOT:-$HOME/.workbuddy}"
+  export WD_AUTH_FILE="${WD_AUTH_FILE:-$HOME/Library/Application Support/CodeBuddyExtension/Data/Public/auth/workbuddy-desktop.info}"
+  WD_DATA_DIR="${WD_DATA_DIR:-$HOME/Library/Application Support/WorkDaddy}"
 fi
+export WD_APP_AUTH_DIR="$WD_WB_ROOT/auth"
+export WD_MODELS_FILE="$WD_WB_ROOT/models.json"
 export WD_DATA_DIR
 DATA_DIR="$WD_DATA_DIR"
 PID_FILE="$DATA_DIR/watchdog.pid"

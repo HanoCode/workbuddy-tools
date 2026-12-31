@@ -34,6 +34,7 @@ function resolveConfig({ env = process.env, argv = process.argv.slice(2), platfo
     authFile: env.WD_AUTH_FILE ? path.resolve(env.WD_AUTH_FILE) : pp.authFileFor(meta.key),
     appBin: env.WD_APP_BIN || '',
     lockFile: path.join(dataDir, 'daemon.lock'),
+    launcherLock: path.join(dataDir, 'launcher.lock'),
     logFile: path.join(dataDir, 'daemon-lite.log'),
     watchdogPid: path.join(dataDir, 'watchdog.pid'),
     watchdogStop: path.join(dataDir, 'watchdog.stop'),
@@ -42,11 +43,18 @@ function resolveConfig({ env = process.env, argv = process.argv.slice(2), platfo
 }
 
 function daemonEnv(cfg) {
+  // AI 与 CN 的官方数据根彼此独立（~/.workbuddy-ai vs ~/.workbuddy，原版 profiles.js）；
+  // 否则 AI 实例会复用 CN 的会话库、模型配置与应用级凭据，出现串端/登录态错乱。
+  const wbRoot = pp.wbRootFor(cfg.profileKey);
   const env = {
     ...process.env,
     NODE_ENV: 'development',
+    WD_CLIENT_PROFILE: cfg.profileKey,
     WD_DATA_DIR: cfg.dataDir,
     WD_AUTH_FILE: cfg.authFile,
+    WD_WB_ROOT: wbRoot,
+    WD_APP_AUTH_DIR: path.join(wbRoot, 'auth'),
+    WD_MODELS_FILE: path.join(wbRoot, 'models.json'),
     WBSWITCH_PORT: String(cfg.port),
     WBSWITCH_CDP_PORT: String(cfg.cdpPort),
   };
@@ -63,6 +71,29 @@ function pidAlive(pid) {
 }
 function lockPid(cfg) {
   try { return Number(fs.readFileSync(cfg.lockFile, 'utf8').trim()); } catch (_) { return 0; }
+}
+// 启动器单实例锁：重复双击 .cmd / .vbs 时不再叠开多个等待 60s 的进程与窗口。
+// 只锁 wdctl start 的引导阶段，daemon 就绪并注入后即释放；不影响 daemon 自身 daemon.lock。
+function acquireLauncherLock(cfg) {
+  const file = cfg.launcherLock || path.join(cfg.dataDir, 'launcher.lock');
+  fs.mkdirSync(cfg.dataDir, { recursive: true });
+  const readOld = () => { try { return Number(fs.readFileSync(file, 'utf8').trim()); } catch (_) { return 0; } };
+  const release = () => {
+    try { if (readOld() === process.pid) fs.unlinkSync(file); } catch (_) {}
+  };
+  const old = readOld();
+  if (pidAlive(old)) return { ok: false, pid: old, release };
+  try {
+    const fd = fs.openSync(file, 'wx');
+    fs.writeSync(fd, String(process.pid) + '\n');
+    fs.closeSync(fd);
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    const cur = readOld();
+    if (pidAlive(cur)) return { ok: false, pid: cur, release };
+    try { fs.writeFileSync(file, String(process.pid) + '\n'); } catch (_) {}
+  }
+  return { ok: true, release };
 }
 async function getJson(url, ms = 1500) {
   try {
@@ -133,6 +164,20 @@ async function stopDaemon(cfg) {
 
 async function start(cfg) {
   fs.mkdirSync(cfg.dataDir, { recursive: true });
+  const launchLock = acquireLauncherLock(cfg);
+  if (!launchLock.ok) {
+    console.log(`→ WorkBuddy Tools 已在启动中（pid ${launchLock.pid}），跳过重复启动`);
+    return 0;
+  }
+  process.once('exit', launchLock.release);
+  try {
+    return await startInner(cfg);
+  } finally {
+    launchLock.release();
+  }
+}
+
+async function startInner(cfg) {
   let st = await apiStatus(cfg);
   const want = localVersion(cfg);
   // 对齐原版 launcher：常驻守护版本与本次安装版本不一致时必须替换，
@@ -194,6 +239,7 @@ async function stop(cfg) {
   }
   try {
     process.env.WD_DATA_DIR = cfg.dataDir;
+    process.env.WD_CLIENT_PROFILE = cfg.profileKey;
     const client = require('../daemon/client.js');
     const bin = client.appBinFor({ appBin: cfg.appBin });
     if (bin && client.running(bin)) {
@@ -202,12 +248,16 @@ async function stop(cfg) {
       const env = { ...process.env };
       delete env.NODE_ENV;
       delete env.WORKBUDDY_REMOTE_DEBUGGING_PORT;
+      if (process.platform === 'win32') {
+        try { require('../daemon/win-auth.js').ensureNormalFromDev(); } catch (_) {}
+      }
       if (process.platform === 'darwin') {
         // 对齐原版：LaunchServices 启动 .app，避免 Electron 单实例锁吞掉参数/丢失应用身份
         const appBundle = path.resolve(bin, '..', '..', '..');
         spawn('open', ['-a', appBundle], { env, detached: true, stdio: 'ignore' }).unref();
       } else {
-        const c = spawn(bin, [], { env, detached: true, stdio: 'ignore', windowsHide: true });
+        // GUI 程序不能用 windowsHide:true（会隐藏主窗口，只剩托盘；原版 #468）
+        const c = spawn(bin, [], { cwd: path.dirname(bin), env, detached: true, stdio: 'ignore', windowsHide: false });
         c.unref();
       }
       console.log('✓ 客户端已恢复普通模式（注入面板已清除）');
@@ -231,7 +281,7 @@ async function status(cfg) {
 async function dev(cfg) {
   fs.mkdirSync(cfg.dataDir, { recursive: true });
   console.log(`→ 开发模式（node --watch，端口 ${cfg.port}；Ctrl+C 退出）`);
-  const c = spawn(process.execPath, [...nodeFlags(), '--watch', DAEMON], { env: daemonEnv(cfg), stdio: 'inherit' });
+  const c = spawn(process.execPath, [...nodeFlags(), '--watch', DAEMON], { env: daemonEnv(cfg), stdio: 'inherit', windowsHide: true });
   return new Promise((resolve) => c.on('exit', (code) => resolve(code || 0)));
 }
 
@@ -284,5 +334,5 @@ async function main() {
   return 1;
 }
 
-module.exports = { resolveConfig, nodeFlags, PROFILES, localVersion, shouldReplaceDaemon };
+module.exports = { resolveConfig, daemonEnv, nodeFlags, PROFILES, localVersion, shouldReplaceDaemon, acquireLauncherLock };
 if (require.main === module) main().then((c) => { process.exitCode = c; }, (e) => { console.error(e.message); process.exitCode = 1; });

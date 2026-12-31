@@ -122,9 +122,12 @@ async function download({ feed } = {}) {
     const stageDir = path.join(dir, 'stage');
     fs.rmSync(stageDir, { recursive: true, force: true }); fs.mkdirSync(stageDir, { recursive: true, mode: 0o700 });
     // 防路径穿越检查 + 解包
-    const entries = execFileSync('tar', ['-tzf', archive], { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 }).split('\n').filter(Boolean);
+    // Windows Git Bash 的 tar 会把含盘符的归档路径误判为远程 shell，改用 cwd + 相对文件名
+    const archiveDir = path.dirname(archive);
+    const archiveBase = path.basename(archive);
+    const entries = execFileSync('tar', ['-tzf', archiveBase], { cwd: archiveDir, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, windowsHide: true }).split('\n').filter(Boolean);
     for (const e of entries) if (e.startsWith('/') || e.split('/').includes('..')) return { ok: false, error: '归档含非法路径: ' + e.slice(0, 60) };
-    execFileSync('tar', ['-xzf', archive, '-C', stageDir], { timeout: 60000 });
+    execFileSync('tar', ['-xzf', archiveBase, '-C', stageDir], { cwd: archiveDir, timeout: 60000, windowsHide: true });
     // 允许归档顶层多包一层目录
     let root = stageDir;
     const top = fs.readdirSync(stageDir);
@@ -174,7 +177,7 @@ function apply() {
       collect(src);
     }
     for (const src of jsFiles) {
-      try { execFileSync(process.execPath, ['--check', src], { stdio: 'pipe', timeout: 15000 }); }
+      try { execFileSync(process.execPath, ['--check', src], { stdio: 'pipe', timeout: 15000, windowsHide: true }); }
       catch (e) { return { ok: false, error: `预检失败（${path.relative(staged.stageRoot, src)} 语法错误）: ${String((e.stderr || e.message || '')).slice(0, 160)}` }; }
     }
     fs.rmSync(backupDir, { recursive: true, force: true }); fs.mkdirSync(backupDir, { recursive: true, mode: 0o700 });

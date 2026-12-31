@@ -30,11 +30,16 @@ PID_FILE="$DATA_DIR/workdaddy-lite.pid"
 
 say() { printf '%s\n' "$*"; }
 
-daemon_running() { curl -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" >/dev/null 2>&1; }
+# 回环探测必须绕开系统 http_proxy，避免代理劫持 127.0.0.1（对齐原版 curl_local）
+curl_local() { curl --noproxy '*' "$@"; }
+# pkill -f 用 ERE：APP_BIN 中的 '.' 必须转义，否则 .app 的点会匹配任意字符
+APP_BIN_RE="${APP_BIN//./\\.}"
+
+daemon_running() { curl_local -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" >/dev/null 2>&1; }
 
 cdp_open() {
   local body
-  body="$(curl -fsS --max-time 1 "http://127.0.0.1:$CDP_PORT/json/version" 2>/dev/null)" || return 1
+  body="$(curl_local -fsS --max-time 1 "http://127.0.0.1:$CDP_PORT/json/version" 2>/dev/null)" || return 1
   printf '%s' "$body" | grep -qiE 'WorkBuddy|CodeBuddy'
 }
 
@@ -68,9 +73,9 @@ relaunch_client() {
   osascript -e "quit app \"$APP_NAME\"" >/dev/null 2>&1 || true
   for i in $(seq 1 20); do [ -z "$(app_pids)" ] && break; sleep 0.5; done
   # 对齐原版：按官方安装路径精确 pkill -f（不按镜像名批量杀，不误伤其他 Electron 应用）
-  pkill -f "$APP_BIN" >/dev/null 2>&1 || true
+  pkill -f "$APP_BIN_RE" >/dev/null 2>&1 || true
   sleep 2
-  if [ -n "$(app_pids)" ]; then pkill -9 -f "$APP_BIN" >/dev/null 2>&1 || true; sleep 2; fi
+  if [ -n "$(app_pids)" ]; then pkill -9 -f "$APP_BIN_RE" >/dev/null 2>&1 || true; sleep 2; fi
   # 对齐原版 launcher（build-mac-dmg.sh）：LaunchServices 持有目标 app 身份，
   # 仅传 --remote-debugging-port，不注入 NODE_ENV / WORKBUDDY_REMOTE_DEBUGGING_PORT。
   TARGET_APP_BUNDLE="${APP_BIN%/Contents/MacOS/*}"
@@ -87,11 +92,11 @@ wait_injected() {
   [ -f "$DATA_DIR/.api-token" ] && token="$(cat "$DATA_DIR/.api-token")"
   for i in $(seq 1 45); do
     # 取首个 injected 字段（原贪婪 sed 会命中 JSON 里最后一次出现，多实例状态时可能取错）
-    ok=$(curl -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" | grep -o '"injected":[a-z]*' | head -1 | cut -d: -f2)
+    ok=$(curl_local -sf --max-time 1 "http://127.0.0.1:$UI_PORT/api/status" | grep -o '"injected":[a-z]*' | head -1 | cut -d: -f2)
     [ "$ok" = "true" ] && { say "✓ 面板已注入 ${APP_NAME}（右下角蓝色机器人按钮）"; return 0; }
     # 对齐原版 launcher：CDP 就绪后主动触发一次手动注入，避免并发竞态漏挂
     if [ -n "$token" ] && { [ "$i" -eq 3 ] || [ "$i" -eq 12 ]; }; then
-      curl -sf --max-time 3 -X POST -H "x-workdaddy-token: $token" -H 'Content-Type: application/json' \
+      curl_local -sf --max-time 3 -X POST -H "x-workdaddy-token: $token" -H 'Content-Type: application/json' \
         -d '{}' "http://127.0.0.1:$UI_PORT/api/inject" >/dev/null 2>&1 || true
     fi
     sleep 1

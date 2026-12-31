@@ -5,7 +5,7 @@
 // 安全边界：只拉系统自带电源断言工具；子进程随 daemon 退出自动结束。
 const fs = require('node:fs');
 const path = require('node:path');
-const { spawn, exec } = require('node:child_process');
+const { spawn, execFile } = require('node:child_process');
 const { DATA_DIR, atomicWrite, readJson, log, IS_MAC, IS_LINUX, IS_WIN } = require('./core.js');
 
 const FILE = path.join(DATA_DIR, 'sleep-mode.json');
@@ -17,7 +17,13 @@ function save(st) { atomicWrite(FILE, JSON.stringify(st, null, 2), 0o600); }
 
 function stopPrevent() {
   const c = child; child = null;
-  if (c) { try { c.kill('SIGTERM'); } catch (_) {} }
+  if (!c) return;
+  if (IS_LINUX && c.pid) {
+    // systemd-inhibit 独占进程组：同时结束 inhibitor 与其 sleep 子进程，避免遗留孤儿进程
+    try { process.kill(-c.pid, 'SIGTERM'); } catch (_) { try { c.kill('SIGTERM'); } catch (_) {} }
+    return;
+  }
+  try { c.kill('SIGTERM'); } catch (_) {}
 }
 
 function startPrevent(displaySleep) {
@@ -34,7 +40,12 @@ function startPrevent(displaySleep) {
     return true;
   }
   if (IS_LINUX) {
-    const c = spawn('systemd-inhibit', ['--what=idle:sleep', '--who=WorkDaddy', '--why=Running tasks', 'sleep', 'infinity'], { stdio: 'ignore' });
+    // 对齐原版：logind 的 idle inhibitor 不保证阻止 Wayland 锁屏；displaySleep 时只阻止 sleep
+    const args = [
+      `--what=${displaySleep ? 'sleep' : 'sleep:idle'}`, '--mode=block',
+      '--who=WorkDaddy', '--why=Running tasks', 'sleep', 'infinity',
+    ];
+    const c = spawn('systemd-inhibit', args, { detached: true, stdio: 'ignore' });
     c.on('error', (e) => { log('sleep', 'systemd-inhibit 启动失败: ' + e.message); if (child === c) child = null; });
     c.on('exit', () => { if (child === c) child = null; });
     c.unref?.();
@@ -93,8 +104,9 @@ function endTask() {
 function sleepNow() {
   const st = load();
   if (st.mode === 'keep' || (st.mode === 'until-done' && taskDepth > 0)) return { ok: false, error: '当前处于防休眠模式，请先切回 allow' };
-  if (IS_MAC) { exec('pmset sleepnow', (e) => { if (e) log('sleep', '立即休眠失败: ' + e.message); }); return { ok: true }; }
-  if (IS_WIN) { exec('rundll32.exe powrprof.dll,SetSuspendState 0,1,0', (e) => { if (e) log('sleep', '立即休眠失败: ' + e.message); }); return { ok: true }; }
+  // 不经 shell（Windows exec 会拉起 cmd.exe 弹控制台窗口），统一 execFile + windowsHide
+  if (IS_MAC) { execFile('pmset', ['sleepnow'], { windowsHide: true }, (e) => { if (e) log('sleep', '立即休眠失败: ' + e.message); }); return { ok: true }; }
+  if (IS_WIN) { execFile('rundll32.exe', ['powrprof.dll,SetSuspendState', '0,1,0'], { windowsHide: true }, (e) => { if (e) log('sleep', '立即休眠失败: ' + e.message); }); return { ok: true }; }
   return { ok: false, error: '当前平台不支持立即休眠' };
 }
 

@@ -75,13 +75,14 @@ function normalizeRelease(j) {
   };
 }
 
-// 按平台/形态挑资产：mac 在 .app 内用 dmg（整包），其余用 zip；win 固定 -win64.zip，linux 固定 -linux.zip
+// 按平台/形态挑资产：mac 在 .app 内用 dmg（整包），其余用 zip；
+// win 常规目录自更新固定 -win64.zip（解压替换），form='setup' 时选 -win64-setup.exe 安装程序；linux 固定 -linux.zip
 function pickAsset(release, opts) {
   const platform = (opts && opts.platform) || process.platform;
   const form = (opts && opts.form) || 'dir';
   const suffixes = platform === 'darwin'
     ? (form === 'app' ? ['.dmg', '.zip'] : ['.zip', '.dmg'])
-    : (platform === 'win32' ? ['-win64.zip'] : ['-linux.zip']);
+    : (platform === 'win32' ? (form === 'setup' ? ['-win64-setup.exe'] : ['-win64.zip']) : ['-linux.zip']);
   const assets = (release && Array.isArray(release.assets)) ? release.assets : [];
   for (const sfx of suffixes) {
     const hit = assets.find((a) => a && typeof a.name === 'string' &&
@@ -260,6 +261,7 @@ async function apply() {
     phase.latest = chk.latest;
     const asset = pickAsset({ assets: chk.assets || [] }, { platform: process.platform, form: t.form });
     if (!asset) { phase.name = 'idle'; return { ok: false, error: 'v' + chk.latest + ' 没有适配当前平台的安装包' }; }
+    if (/\.exe$/i.test(asset.name)) { phase.name = 'idle'; return { ok: false, error: '目录自更新仅支持 zip 资产，请运行 .exe 安装程序升级' }; }
     const sha = await expectedSha(asset, chk.assets || []);
     if (!sha) { phase.name = 'idle'; return { ok: false, error: '发布资产缺少 SHA-256 校验值，已拒绝更新' }; }
     const verDir = path.join(DL_DIR, chk.latest);

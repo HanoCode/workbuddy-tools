@@ -238,7 +238,7 @@ var CSS = [
 '#wd-root .wd-swmini .t{overflow:hidden;text-overflow:ellipsis}',
 '#wd-root .okc{color:var(--wg-t)}#wd-root .errc{color:var(--wr-t)}',
 // 自绘悬停提示（data-tip）：原生 title 在客户端里延迟大且部分场景不显示；fixed 定位挂 root 下不被面板 overflow 裁剪
-'#wd-root .wdtip{position:fixed;z-index:2147483900;display:none;pointer-events:none;background:rgba(24,24,26,.94);color:#fff;font-size:11px;font-weight:500;line-height:1.35;padding:6px 9px;border-radius:7px;white-space:nowrap;box-shadow:0 4px 16px rgba(0,0,0,.28);opacity:0;transition:opacity .12s ease}',
+'#wd-root .wdtip{position:fixed;z-index:2147483900;display:none;pointer-events:none;background:rgba(24,24,26,.94);color:#fff;font-size:11px;font-weight:500;line-height:1.4;padding:6px 9px;border-radius:7px;white-space:pre-line;max-width:260px;overflow-wrap:anywhere;box-shadow:0 4px 16px rgba(0,0,0,.28);opacity:0;transition:opacity .12s ease}',
 '#wd-root[data-theme=dark] .wdtip{background:rgba(70,70,74,.96);border:1px solid rgba(255,255,255,.13)}',
 // 授权/激活卡（只在未激活且构建启用激活门时出现；激活后仅设置页留状态卡）
 '#wd-root .lic{position:relative;background:var(--wcard);border:1px solid var(--wline2);border-radius:12px;padding:11px 12px;margin-bottom:8px}',
@@ -835,6 +835,33 @@ function resetTag(models, now){
   if (ex) return '<span class="tag t-gray" data-tip="' + esc(ex.name + ' 重置点已过（' + fmtTime(ex.resetAt) + '），额度自动刷新中') + '">重置待刷新</span>';
   return '';
 }
+// 限免额度悬停明细：按活动目录列出全部限免模型；额度接口未返回的显式标注「暂无额度数据」。
+// 每行一项、不重复重置时间（由 resetTag 单独承担），避免单行提示过长溢出视口。
+function freeQuotaTip(fq, low){
+  var models = (fq && fq.models) || [];
+  var byId = {};
+  models.forEach(function(m){ if (m && m.model) byId[m.model] = m; });
+  var cat = state.freeQuota && state.freeQuota.catalog;
+  var order = [], nameById = {};
+  ((cat && cat.promotions) || []).forEach(function(p){
+    (p.modelIds || []).forEach(function(id){ if (order.indexOf(id) < 0) order.push(id); });
+  });
+  ((cat && cat.caps) || []).forEach(function(c){
+    if (!c || !c.freeId) return;
+    if (order.indexOf(c.freeId) < 0) order.push(c.freeId);
+    if (c.displayName) nameById[c.freeId] = c.displayName;
+  });
+  models.forEach(function(m){ if (m && m.model && order.indexOf(m.model) < 0) order.push(m.model); });
+  var head = '限免额度 · 最低 ' + esc(String(low)) + '%';
+  if (order.length > models.length) head += '（' + models.length + '/' + order.length + ' 项有数据）';
+  var lines = [head];
+  order.forEach(function(id){
+    var m = byId[id];
+    var nm = (m && m.name) || nameById[id] || id;
+    lines.push(esc(nm) + '  ' + (m ? esc(String(m.remaining)) + '%' : '暂无额度数据'));
+  });
+  return lines.join('&#10;');
+}
 
 // 积分图标：SF Symbols「sparkles」双星形（主星 + 伴星），暖金随主题；
 // fmtCredits 返回安全 HTML（值全部来自内部：数字/'∞'/null），调用处不要再 esc()——会转义掉 SVG
@@ -971,10 +998,7 @@ function renderAccounts() {
     if (fq && !fq.authFailed && fq.ok && fq.models && fq.models.length) {
       var now = Date.now();
       var low = Math.min.apply(null, fq.models.map(function(m){ return m.remaining; }));
-      var ftip = fq.models.map(function(m){
-        return m.name + ' 剩余 ' + m.remaining + '%' + (m.resetAt ? ' · ' + fmtTime(m.resetAt).slice(5) + '重置' : '');
-      }).join(' · ');
-      tags += '<span class="tag ' + (low <= 10 ? 't-err' : low <= 25 ? 't-warn' : 't-blue') + '" data-tip="' + esc(ftip) + '">限免 ' + esc(String(low)) + '%</span>';
+      tags += '<span class="tag ' + (low <= 10 ? 't-err' : low <= 25 ? 't-warn' : 't-blue') + '" data-tip="' + freeQuotaTip(fq, low) + '">限免 ' + esc(String(low)) + '%</span>';
       tags += resetTag(fq.models, now);
     }
     var ops = '<button class="star' + (a.sticky ? ' on' : '') + '" data-star="' + esc(a.id) + '" data-tip="sticky（调度优先）">' + ICONS.star + '</button>' +

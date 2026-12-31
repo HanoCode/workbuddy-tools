@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > 把号池管理从「反复点、手动记」变成「一个面板、一套本地服务」。
-> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.3.1 | macOS / Windows / Linux | AGPL-3.0
+> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.4 | macOS / Windows / Linux | AGPL-3.0
 
 [English](./README.en.md) · [LICENSE](./LICENSE) · [完整控制台](http://127.0.0.1:47832/console)
 
@@ -86,10 +86,10 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 | 平台 | 启动 | 停止 | 产物 |
 |---|---|---|---|
 | macOS | `sh start.sh` 或双击 `WorkBuddy Tools.app` | `sh stop.sh` | `WorkBuddy-Tools-<v>-darwin.zip` / `.dmg` |
-| Windows | 双击 `Start-WorkBuddy-Tools.cmd` | 双击 `Stop-WorkBuddy-Tools.cmd` | `WorkBuddy-Tools-<v>-win64.zip` |
+| Windows | 安装 `WorkBuddy-Tools-<v>-win64-setup.exe` 后从开始菜单启动；便携包双击 `Start-WorkBuddy-Tools.vbs`（或 `.cmd`） | 便携包双击 `Stop-WorkBuddy-Tools.cmd`；安装版在系统设置卸载 | `WorkBuddy-Tools-<v>-win64-setup.exe` / `WorkBuddy-Tools-<v>-win64.zip` |
 | Linux | `sh start.sh` | `sh stop.sh` | `WorkBuddy-Tools-<v>-linux.zip` |
 
-三个包内容一致（纯 Node 源码，零第三方依赖），仅根入口按平台不同；每个包均附 `.sha256`。Windows 的 `.cmd` 为纯 CRLF、纯 ASCII，优先使用 WorkBuddy 自带 Node，其次 PATH 上的 `node`，找不到会明确提示。
+三个包内容一致（纯 Node 源码，零第三方依赖），仅根入口按平台不同；每个包均附 `.sha256`。Windows 启动器经 VBS 无窗拉起、带单实例锁，不会反复弹控制台；客户端可执行文件自动发现（运行中进程 → 各盘符版本目录 → 注册表安装位置），兼容 D 盘等自定义安装路径。`.exe` 安装程序由 Inno Setup 6 编译（开始菜单/桌面快捷方式 + 静默卸载），未安装编译器时 `pack.sh` 仍正常产出便携 zip。Windows 的 `.cmd` 为纯 CRLF、纯 ASCII，优先使用 WorkBuddy 自带 Node，其次 PATH 上的 `node`，找不到会明确提示。
 
 统一入口（三平台通用，`node bin/wdctl.js` 的包装）：
 
@@ -160,8 +160,8 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 | 已实测项 | Windows | Linux | macOS |
 |---|---|---|---|
 | 应用支持根 / 扩展数据根 / 登录凭据 / 应用级凭据目录 | `%APPDATA%`、`%LOCALAPPDATA%` | `$XDG_CONFIG_HOME`、`$XDG_DATA_HOME` | `~/Library/Application Support` |
-| 客户端候选与自动发现（构造安装目录 + 可执行文件） | `%LOCALAPPDATA%/Programs` → `WorkBuddy.exe` | `~/.local/share`、`/opt` 且仅收 +x 文件 | `*.app` 束 |
-| 自启分支 | schtasks（任务名 / `cmd.exe /c` 命令） | systemd user unit（`[Unit]` / `ExecStart` / `WantedBy`） | launchd |
+| 客户端候选与自动发现（构造安装目录 + 可执行文件） | 运行进程 ExecutablePath + 各盘符 `WorkBuddy\versions\*` + 注册表 InstallLocation | `~/.local/share`、`/opt` 且仅收 +x 文件 | `*.app` 束 |
+| 自启分支 | schtasks（任务名 / `wscript.exe` 无窗 VBS 拉起 watchdog） | systemd user unit（`[Unit]` / `ExecStart` / `WantedBy`） | launchd |
 | 客户端进程判定 | `powershell.exe` 按 `ExecutablePath` 精确匹配；空输出不误判为运行 | `ps`/`pgrep` | `ps`/`pgrep` |
 | 统一入口 `bin/wdctl.js status`（注入平台实跑） | `平台 win32`，默认数据根 `%APPDATA%/WorkDaddy` | `平台 linux`，默认数据根 `$XDG_CONFIG_HOME/WorkDaddy` | 实机常驻 daemon v0.3.1 |
 | 包内根入口实跑 | `.cmd` 静态校验（无 `cmd.exe`） | `sh status.sh` 通过 | `sh status.sh` 通过 |

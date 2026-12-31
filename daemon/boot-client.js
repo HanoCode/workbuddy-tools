@@ -42,7 +42,7 @@ function execProbe(cmd, args, timeout) {
     let done = false;
     const finish = (ok, out) => { if (!done) { done = true; resolve({ ok, out }); } };
     try {
-      const child = execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024 }, (err, stdout) => finish(!err, String(stdout || '')));
+      const child = execFile(cmd, args, { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, windowsHide: true }, (err, stdout) => finish(!err, String(stdout || '')));
       child.on?.('error', () => finish(false, ''));
     } catch (_) { finish(false, ''); }
   });
@@ -68,12 +68,15 @@ function inspectClientProcess(bin, clientModule) {
     return execProbe('ps', ['-p', pids.join(','), '-o', 'args='], 3000)
       .then(({ ok, out }) => ({ running: true, hasCdpArg: ok && /--remote-debugging-port(?:=|\s+)\d+/.test(out), ...(ok ? {} : { inspectFailed: true }) }));
   }
-  return execProbe('ps', ['-eo', 'args='], 5000)
-    .then(({ ok, out }) => {
-      if (!ok) return { running: false, hasCdpArg: false };
-      const lines = out.split('\n').filter((l) => l.includes(bin));
-      return { running: lines.length > 0, hasCdpArg: lines.some((l) => /--remote-debugging-port(?:=|\s+)\d+/.test(l)) };
-    });
+  // Linux：与 client.linuxPids 同口径按 /proc argv0 精确取 PID，
+  // 不用 ps -eo args= 的子串匹配（会误命中命令行里含该路径的 shell/编辑器）；
+  // ps 被策略拒绝时标记 inspectFailed，保守等待而非误判未运行并重启客户端。
+  const pids = (clientModule && clientModule.linuxPids
+    ? clientModule.linuxPids
+    : require('./client.js').linuxPids)(bin);
+  if (!pids.length) return Promise.resolve({ running: false, hasCdpArg: false });
+  return execProbe('ps', ['-p', pids.join(','), '-o', 'args='], 3000)
+    .then(({ ok, out }) => ({ running: true, hasCdpArg: ok && /--remote-debugging-port(?:=|\s+)\d+/.test(out), ...(ok ? {} : { inspectFailed: true }) }));
 }
 
 function isOff(v) {

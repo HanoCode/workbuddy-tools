@@ -40,6 +40,12 @@ function dataSupport(platform = process.platform) {
   return appSupport(platform);
 }
 function wbRoot() { return process.env.WD_WB_ROOT || path.join(homeDir(), '.workbuddy'); }
+// 按 profile 推导官方数据根：AI 端与 CN 端各用独立目录（原版 profiles.js），
+// 避免继承自父进程的 WD_WB_ROOT 把 AI 实例指到 CN 的 ~/.workbuddy（串端）。
+function wbRootFor(profile) {
+  if (/ai$/i.test(String(profile || ''))) return path.join(homeDir(), '.workbuddy-ai');
+  return wbRoot();
+}
 function projectsDir() { return path.join(wbRoot(), 'projects'); }
 function dbFile() { return path.join(wbRoot(), 'workbuddy.db'); }
 function modelsFile() { return process.env.WD_MODELS_FILE || path.join(wbRoot(), 'models.json'); }
@@ -65,6 +71,17 @@ function authCandidates(profile, env = process.env) {
   add(path.join(appAuthDir(), name));
   add(path.join(appAuthDir(), 'workbuddy-desktop-dev.info'));
   add(path.join(appAuthDir(), 'workbuddy-desktop.info'));
+  // Linux Electron 默认 userData 在 $XDG_CONFIG_HOME/<productName>（原版 platform.js linuxDataRootCandidates）；
+  // 产品名大小写随品牌而异，漏掉会找不到已落盘的应用级登录凭据。
+  if (IS_LINUX) {
+    const isAI = /ai/i.test(String(profile || 'workbuddy-cn'));
+    const products = isAI ? ['workbuddy-ai', 'WorkBuddy AI', 'WorkBuddyAI'] : ['workbuddy', 'WorkBuddy'];
+    for (const product of products) {
+      add(path.join(appSupport(), product, 'auth', name));
+      add(path.join(appSupport(), product, 'auth', 'workbuddy-desktop-dev.info'));
+      add(path.join(appSupport(), product, 'auth', 'workbuddy-desktop.info'));
+    }
+  }
   add(path.join(appSupport(), 'WorkBuddy', 'auth', name));
   add(path.join(appSupport(), 'CodeBuddy', 'auth', name));
   return out;
@@ -94,11 +111,30 @@ function appBinCandidates(profile) {
     return roots.map((r) => path.join(r, `${family}${aiSuffix}`, exe));
   }
   if (IS_LINUX) {
-    const slug = `${family}-${isAI ? 'ai' : 'cn'}`.toLowerCase();
+    // 对齐原版 platform.js LINUX_APP_CANDIDATES（实测 5.5.4：/opt/WorkBuddy/workbuddy）
+    const data = dataSupport();
+    if (isAI) {
+      return [
+        path.join(data, 'workbuddy-ai', 'app', 'workbuddy'),
+        '/opt/WorkBuddyAI/workbuddy',
+        '/opt/WorkBuddyAI/WorkBuddyAI',
+        '/usr/bin/workbuddy-ai',
+      ];
+    }
+    if (isCode) {
+      const slug = `${family}-${isAI ? 'ai' : 'cn'}`.toLowerCase();
+      return [
+        `/opt/${family}/codebuddy`,
+        '/usr/bin/codebuddy',
+        path.join(data, slug, 'codebuddy'),
+      ];
+    }
     return [
-      `/opt/${family}/${slug}`,
-      `/opt/${family}${aiSuffix ? '-ai' : ''}/workbuddy`,
-      path.join(homeDir(), '.local', 'bin', slug),
+      '/opt/WorkBuddy/workbuddy',
+      '/usr/lib/workbuddy/workbuddy',
+      '/usr/bin/workbuddy',
+      '/usr/local/bin/workbuddy',
+      path.join(data, 'workbuddy', 'workbuddy'),
     ];
   }
   return [];
@@ -118,13 +154,13 @@ function dataDirFor(profile) {
 function openExternal(url) {
   const u = String(url || '');
   if (IS_MAC) execFile('open', [u], () => {});
-  else if (IS_WIN) execFile('rundll32.exe', ['url.dll,FileProtocolHandler', u], () => {});
+  else if (IS_WIN) execFile('rundll32.exe', ['url.dll,FileProtocolHandler', u], { windowsHide: true }, () => {});
   else execFile('xdg-open', [u], () => {});
 }
 
 module.exports = {
   IS_MAC, IS_WIN, IS_LINUX, openExternal,
-  homeDir, appSupport, dataSupport, wbRoot, projectsDir, dbFile, modelsFile,
+  homeDir, appSupport, dataSupport, wbRoot, wbRootFor, projectsDir, dbFile, modelsFile,
   extensionAuth, appAuthDir, appAuthName, appAuthFile, appAuthVariants,
   AUTH_NAMES, authNameFor, authFileFor, authCandidates, resolveAuthFile,
   appBinCandidates, dataDirFor,
