@@ -24,6 +24,16 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 | 凭据 | 只做官方登录文件的字节级备份（0600），**永不回传令牌** |
 | 数据归属 | 全部留在本机，可加密导出 / 导入 |
 
+> **默认数据面不变**：上表是本机 daemon 的默认边界，凭据永不离开本机。
+> **可选云端定时签到**（显式开启，默认不生效）：`.github/workflows/scheduled-checkin.yml` + `scripts/cloud-checkin.js`
+> 仅在仓库 Secrets 配置了 `WD_CLOUD_ACCOUNTS`（`[{ uid, token, domain? }]` 的 JSON 或 base64）时才会执行；
+> 开启步骤：仓库 Settings → Secrets and variables → Actions → New repository secret，名称 `WD_CLOUD_ACCOUNTS`，值为上述 JSON（或 base64），
+> 之后可在 Actions 页用 `workflow_dispatch` 手动触发一次验证；未配置时脚本打印「未配置 WD_CLOUD_ACCOUNTS…跳过」并退出 0，不产生 CI 红灯。
+> 凭据串由 `wd cloudexport --show` 或面板「系统 → 云端定时签到 → 复制云端串」生成；完整开启/关闭/轮换步骤见 [docs/CLOUD_CHECKIN.md](./docs/CLOUD_CHECKIN.md)。
+> 该路径下凭据由托管平台保管并离开本机，签到接口由桌面端逆向、官方改版即可能失效，请自行评估风险。
+> 不希望凭据出本机时，改用 `wd schedcheckin install`（launchd / systemd timer / schtasks 三平台系统级定时，
+> daemon 未运行也可按点补签），功能等价且完全符合上表边界。
+
 ---
 
 ## 二、架构：面板负责看，daemon 负责做
