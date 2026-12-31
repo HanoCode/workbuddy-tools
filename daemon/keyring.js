@@ -34,6 +34,34 @@ function exeCandidates() {
 
 let SELF_FILE = __filename;
 
+// 后台预热（异步，不阻塞事件循环）：daemon 启动时调用，避免首个请求落到同步 spawnSync 兜底
+let prewarming = false;
+function prewarm() {
+  if (CACHE.key || prewarming) return;
+  if (CACHE.failAt && Date.now() - CACHE.failAt < RETRY_MS) return;
+  prewarming = true;
+  (async () => {
+    for (const exe of exeCandidates()) {
+      if (!fs.existsSync(exe)) continue;
+      const out = await new Promise((resolve) => {
+        try {
+          require('node:child_process').execFile(exe, [SELF_FILE, '--wd-key-print'], {
+            env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+            timeout: 8000, encoding: 'utf8', maxBuffer: 64 * 1024, windowsHide: true,
+          }, (err, stdout) => resolve(stdout || ''));
+        } catch (_) { resolve(''); }
+      });
+      const m = out && out.match(/WD_KEY ([A-Za-z0-9+/=]+)/);
+      if (m) {
+        CACHE.key = Buffer.from(m[1], 'base64');
+        CACHE.failAt = 0; CACHE.failReason = '';
+        log('keyring', `取钥成功（预热 · ${path.basename(exe)}）`);
+        return;
+      }
+    }
+  })().catch(() => {}).finally(() => { prewarming = false; });
+}
+
 // 取静态密钥（缓存 → 失败 60s 内不再尝试）
 function staticKey() {
   if (CACHE.key) return CACHE.key;
@@ -45,7 +73,7 @@ function staticKey() {
     if (!fs.existsSync(exe)) continue;
     const r = require('node:child_process').spawnSync(exe, [SELF_FILE, '--wd-key-print'], {
       env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
-      timeout: 8000, encoding: 'utf8', // 同步调用会阻塞 daemon 事件循环：候选通常 ≤3 个、成功结果已缓存
+      timeout: 8000, encoding: 'utf8', // 同步兜底：仅当请求早于预热完成；daemon 启动即 prewarm()，正常不走到这里
     });
     const m = r.stdout && r.stdout.match(/WD_KEY ([A-Za-z0-9+/=]+)/);
     if (m) {
@@ -363,4 +391,4 @@ function sealValue(value, templateEnv, key) {
 
 function envelopeOf(v) { return JSON.parse(Buffer.from(v.envelope, 'base64').toString('utf8')); }
 
-module.exports = { staticKey, decryptAuthJson, decryptEnvelope, credentialFile, credentialsForUid, validTokenForUid, invalidateMem, refreshUid, tokenStatus, tokenDiagnostics, jwtHost, sealValue, envelopeOf, isEnvelope, persistTokens, authFileSig };
+module.exports = { staticKey, prewarm, decryptAuthJson, decryptEnvelope, credentialFile, credentialsForUid, validTokenForUid, invalidateMem, refreshUid, tokenStatus, tokenDiagnostics, jwtHost, sealValue, envelopeOf, isEnvelope, persistTokens, authFileSig };

@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > 把号池管理从「反复点、手动记」变成「一个面板、一套本地服务」。
-> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.5 | macOS / Windows / Linux | AGPL-3.0
+> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.6 | macOS / Windows / Linux | AGPL-3.0
 
 [English](./README.en.md) · [LICENSE](./LICENSE) · [完整控制台](http://127.0.0.1:47832/console)
 
@@ -40,7 +40,9 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 - `session-keep.js` / `session-fork.js` / `session-sync.js` / `session-maint.js`：会话保留、按锚点分支、增量同步与副本体检。
 - `usage.js` / `free-quota.js`：Token 与积分用量统计、限免额度只读查询与重置时间归一化。
 - `doctor.js` / `groups.js` / `trash.js` / `config-pack.js`：脱敏自检、分组、回收站与无凭据配置包。
-- `panel/panel.js`：Apple HIG 风格的注入面板，8 个页签。
+- `daemon.js` / `handlers.js` / `switch-flow.js`：启动编排、HTTP 处理器、切号事务与中断恢复。
+- `server.js` / `core-routes.js` / `routes.js` / `console-page.js`：HTTP 安全层、核心路由、扩展路由表、本地控制台页。
+- `panel/panel.js` + `panel/src/*.js`：Apple HIG 风格的注入面板（8 个页签；按领域分片，注入时装配为单 IIFE）。
 
 ---
 
@@ -81,7 +83,7 @@ WorkBuddy Tools 的解法很克制：**不改官方客户端的任何文件，�
 
 ---
 
-## 五、快速开始（macOS / Windows / Linux，Node ≥ 22）
+## 五、快速开始（macOS / Windows / Linux，Node ≥ 22.5）
 
 | 平台 | 启动 | 停止 | 产物 |
 |---|---|---|---|
@@ -101,11 +103,13 @@ sh scripts/wdctl.sh status               # 平台 / 端口 / 注入 / 数据目�
 sh scripts/wdctl.sh dev                  # 开发模式（--watch 自动重启）
 sh scripts/wdctl.sh watchdog start|stop|status   # 守护：异常退出指数退避重启
 
-bash scripts/relaunch-with-cdp.sh       # macOS 原有入口（仍可用）
+bash scripts/relaunch-with-cdp.sh       # macOS 兼容别名（等价 wdctl start，保留旧路径）
 sbin/pack.sh       # 打包三平台 zip + 各自 SHA-256
 sbin/release.sh    # 发布 tag + GitHub Release（上传全部平台资产）
-npm test           # 离线单元测试（67 组）
+npm test           # 离线单元测试（HTTP 鉴权/Pro 门/调度策略/平台矩阵/回归）
 ```
+
+> Node 版本要求 ≥ 22.5（内置 `node:sqlite` 自 22.5 引入；22.13+ 无需实验 flag）。`wdctl` / daemon 启动时会先检查版本并给出升级提示。CI（GitHub Actions）在 macOS / Windows / Linux 三平台各跑一遍 `npm test`。
 
 `WorkBuddy Tools.app` 双击只启动守护并把面板注入 WorkBuddy（右下角按钮），不主动打开浏览器；仅注入失败时提示排障。
 状态页（排障用）：`http://127.0.0.1:47832/console`
@@ -135,7 +139,7 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 
 ## 六、安全与实机验证
 
-**安全边界**：仅回环监听；响应不含凭据；账号备份为官方文件字节级副本（0600）；错误日志不写令牌；危险操作（副本/目录修复、备份回收、更新应用与回滚）默认预览或需 `confirm:true`；配置包导出不含登录凭据、令牌与模型 API 密钥。
+**安全边界**：仅回环监听并校验 `Host` 仅允许回环（防 DNS rebinding）；响应不含凭据；免 token 的 `/api/summary`、`/api/client/relaunch` 仅接受本机 Origin（拒绝第三方页面与 sandbox iframe 的 `null` Origin）；账号备份为官方文件字节级副本（0600）；错误日志不写令牌；危险操作（副本/目录修复、备份回收、更新应用与回滚）默认预览或需 `confirm:true`；配置包导出不含登录凭据、令牌与模型 API 密钥。
 
 **消耗真实调用的能力建议逐项单账号验证**（默认关闭或需手动触发）：
 
@@ -144,7 +148,7 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 3. 活跃保活 `POST /api/growth/keepalive {id, force:true}` → 看 heatmap 与限流台账。
 4. 奖励巡收：成长页「巡收」按钮，结果落 `lastSweepDetail`。
 5. 会话分支：`GET /api/session/anchors` → `POST /api/session/fork {id, until:'#n'}`。
-6. 自动更新：`check` → `download` → `apply {confirm:true}`，异常可 `rollback`。
+6. 自动更新：默认路径为 GitHub Releases（`/api/release/*`，`status` → `check` → `apply`）；`/api/update/*`（自定义 feed + ed25519 验签）为兼容保留的旧通道，已标记弃用，仅自定义清单场景使用。
 7. 回收类操作先 dryRun，确认后再 `confirm:true`。
 8. 结果回读：`POST /api/checkin` / `POST /api/growth/sweep` 确认返回 `status / verified`。
 9. 选号策略：`GET /api/select` → `POST /api/select/pick {dryRun:true}` → 配置策略与分组。
@@ -153,9 +157,9 @@ WorkBuddy CN **5.14.1** 启动早期会剥离 `--remote-debugging-port` 等调�
 12. 成长补缺：`POST /api/growth/plus` 单账号验证；`autoNightOwl` 默认关。
 13. 分组 / 回收站 / 配置包：`GET /api/config-pack/export` 核对无凭据后导入。
 
-### 跨平台验证矩阵（v0.3.1）
+### 跨平台验证矩阵（v0.3.1 实测记录）
 
-本机 macOS 无 Windows/Linux 实机，采用「平台注入（子进程伪造 `process.platform` + 对应环境变量）+ 发布产物实跑」覆盖三平台分支。`npm test` 31 组（含 7 组矩阵与 9 组回归）为可复现部分。
+本机 macOS 无 Windows/Linux 实机，采用「平台注入（子进程伪造 `process.platform` + 对应环境变量）+ 发布产物实跑」覆盖三平台分支。`npm test` 为可复现部分（含 7 组矩阵与 9 组回归，v0.3.1 时 31 组；后续版本已扩充）。Windows 真机分支另由 GitHub Actions 三平台矩阵补跑。
 
 | 已实测项 | Windows | Linux | macOS |
 |---|---|---|---|
@@ -188,7 +192,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.pl
 
 基础功能永久免费（账号池管理、切换、单账号手动签到、健康巡检、会话维护、模型管理、自动更新——全部手动能力）。**无人值守自动化**为 Pro 能力，需一次激活（永久有效，无到期、无续期、版本更新不触发重验）：
 
-- 自动签到调度、奖励巡收、成长补缺 / 夜猫子、令牌 / 活跃保活的定时执行
+- 自动签到调度、奖励巡收、成长补缺 / 夜猫子、令牌 / 活跃保活的定时执行（面板「立即执行」单轮仅签到阶段免费，巡收 / 补缺 / 夜猫子 / 保活 / 自动切号仍需激活）
 - 批量签到（`wd checkin` 全池）、号池加密导出/导入（跨机迁移）、配置包
 - WorkBuddy 家族多实例管理、会话增量同步、积分用量云同步
 
@@ -204,4 +208,4 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.pl
 ## 许可
 
 [AGPL-3.0-or-later](./LICENSE) · 与 WorkBuddy / CodeBuddy 官方无隶属 · 不提供批量注册。
-设计与分析文档见 `temp/REFACTOR_ANALYSIS.md`。
+设计与分析文档见 `docs/REFACTOR_ANALYSIS.md`。

@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > Turn multi-account upkeep from endless clicking into one floating panel backed by one local service.
-> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.5.5 | macOS / Windows / Linux | AGPL-3.0
+> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.5.6 | macOS / Windows / Linux | AGPL-3.0
 
 [简体中文](./README.md) · [LICENSE](./LICENSE) · [Full Console](http://127.0.0.1:47832/console)
 
@@ -40,7 +40,9 @@ WorkBuddy Tools takes a deliberately narrow path: **it never modifies official c
 - `session-keep.js` / `session-fork.js` / `session-sync.js` / `session-maint.js`: session continuity, anchor-based forking, incremental sync and copy repair.
 - `usage.js` / `free-quota.js`: token & credit usage statistics, read-only free-quota queries and reset-time normalization.
 - `doctor.js` / `groups.js` / `trash.js` / `config-pack.js`: redacted self-check, groups, recycle bin and credential-free config packs.
-- `panel/panel.js`: Apple HIG style injected panel with 8 tabs.
+- `daemon.js` / `handlers.js` / `switch-flow.js`: boot orchestration, HTTP handlers, account-switch transaction and crash recovery.
+- `server.js` / `core-routes.js` / `routes.js` / `console-page.js`: HTTP security layer, core routes, extension route table, local console page.
+- `panel/panel.js` + `panel/src/*.js`: Apple HIG style injected panel (8 tabs; split by domain, assembled into one IIFE at injection).
 
 ---
 
@@ -81,7 +83,7 @@ CLI included: `npm run cli -- status|accounts|credits|limits|checkin|sweep|switc
 
 ---
 
-## 5. Quick start (macOS / Windows / Linux, Node ≥ 22)
+## 5. Quick start (macOS / Windows / Linux, Node ≥ 22.5)
 
 | Platform | Start | Stop | Artifact |
 |---|---|---|---|
@@ -101,11 +103,13 @@ sh scripts/wdctl.sh status               # platform / ports / injection / data d
 sh scripts/wdctl.sh dev                  # development mode (--watch auto restart)
 sh scripts/wdctl.sh watchdog start|stop|status   # watchdog: exponential-backoff restart
 
-bash scripts/relaunch-with-cdp.sh       # legacy macOS entry (still supported)
+bash scripts/relaunch-with-cdp.sh       # legacy macOS alias (equivalent to wdctl start)
 sbin/pack.sh       # package three platform zips + individual SHA-256
 sbin/release.sh    # tag + GitHub Release (uploads every platform asset)
-npm test           # offline unit tests (31 suites: 15 functional + 7 cross-platform matrix + 9 regression)
+npm test           # offline unit tests (HTTP auth / Pro gate / scheduler policy / platform matrix / regression)
 ```
+
+> Requires Node ≥ 22.5 (built-in `node:sqlite` landed in 22.5; 22.13+ needs no experimental flag). `wdctl` and the daemon check the version at startup and print upgrade guidance. CI runs `npm test` on macOS / Windows / Linux via GitHub Actions.
 
 Console: `http://127.0.0.1:47832/console`
 
@@ -134,7 +138,7 @@ WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches ea
 
 ## 6. Security & live verification
 
-**Security boundaries**: loopback only; no credentials in responses; byte-level backups of official files (0600); no tokens in error logs; destructive operations (copy/directory repair, pruning, update apply/rollback) default to preview or require `confirm:true`; exported config packs contain no login credentials, tokens or model API keys.
+**Security boundaries**: loopback only with `Host` restricted to loopback (DNS-rebinding guard); no credentials in responses; token-less `/api/summary` and `/api/client/relaunch` accept loopback origins only (third-party pages and sandboxed-iframe `null` origins are rejected); byte-level backups of official files (0600); no tokens in error logs; destructive operations (copy/directory repair, pruning, update apply/rollback) default to preview or require `confirm:true`; exported config packs contain no login credentials, tokens or model API keys.
 
 **Capabilities that consume real calls should be verified one account at a time** (off by default or manually triggered):
 
@@ -143,7 +147,7 @@ WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches ea
 3. Activity keepalive `POST /api/growth/keepalive {id, force:true}` → inspect heatmap and rate-limit ledger.
 4. Reward sweep: "Sweep" button on Growth tab; results land in `lastSweepDetail`.
 5. Session fork: `GET /api/session/anchors` → `POST /api/session/fork {id, until:'#n'}`.
-6. Auto-update: `check` → `download` → `apply {confirm:true}`, `rollback` if needed.
+6. Auto-update: the default path is GitHub Releases (`/api/release/*`: `status` → `check` → `apply`); `/api/update/*` (custom feed + ed25519 signature) is a legacy compatibility channel, now marked deprecated and only intended for custom manifests.
 7. Cleanup operations: dryRun first, then `confirm:true`.
 8. Read-back verification: `POST /api/checkin` / `POST /api/growth/sweep` should return `status / verified`.
 9. Selection policy: `GET /api/select` → `POST /api/select/pick {dryRun:true}` → set strategy and groups.
@@ -152,9 +156,9 @@ WorkBuddy CN **5.14.1** strips `--remote-debugging-port` and similar switches ea
 12. Growth plus: `POST /api/growth/plus` on one account; `autoNightOwl` stays off by default.
 13. Groups / trash / config pack: check `GET /api/config-pack/export` for absence of credentials before import.
 
-### Cross-platform verification matrix (v0.3.1)
+### Cross-platform verification matrix (v0.3.1 measurements)
 
-No Windows/Linux machine is available here, so branches are covered by **platform injection** (child process with a spoofed `process.platform` plus matching env vars) and **real release artifacts**. `npm test` (31 suites, 7 matrix + 9 regression) is the reproducible part.
+No Windows/Linux machine was available here, so these branches were covered by **platform injection** (child process with a spoofed `process.platform` plus matching env vars) and **real release artifacts**. `npm test` is the reproducible part (31 suites at v0.3.1: 7 matrix + 9 regression; expanded in later versions). Windows is additionally exercised by the GitHub Actions three-platform matrix.
 
 | Verified | Windows | Linux | macOS |
 |---|---|---|---|
@@ -187,7 +191,7 @@ The panel retries with backoff (2s→20s); once the daemon is back, no page refr
 
 Core features are free forever (account pool, switching, per-account manual check-in, health checks, session maintenance, model management, auto-update — everything manual). **Unattended automation** is a Pro capability with a one-time activation (permanent; no expiry, no renewal, never re-triggered by updates):
 
-- Scheduled auto check-in, rewards sweep, growth-plus / night-owl, token / activity keepalive
+- Scheduled auto check-in, rewards sweep, growth-plus / night-owl, token / activity keepalive (the panel's manual "Run now" only runs the free check-in stage; sweep / growth-plus / night-owl / keepalive / auto-switch still require activation)
 - Pool-wide batch check-in (`wd checkin`), encrypted pool export/import (migration), config pack
 - WorkBuddy family multi-instance management, session incremental sync, credit usage sync
 
@@ -203,4 +207,4 @@ Sign up and log in to WorkBuddy via the referral link for up to **2000 credits**
 ## License
 
 [AGPL-3.0-or-later](./LICENSE) · Not affiliated with WorkBuddy / CodeBuddy · No bulk registration.
-Design and analysis notes: `temp/REFACTOR_ANALYSIS.md`.
+Design and analysis notes: `docs/REFACTOR_ANALYSIS.md`.

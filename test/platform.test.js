@@ -549,7 +549,13 @@ test('macOS: pkill -f 模式转义路径正则元字符，shell 启动器绕代�
 
 test('daemon 拉起统一带 nodeFlags，Linux 自启与客户端同域', () => {
   const core = require(path.join(ROOT, 'daemon', 'core.js'));
-  assert.deepStrictEqual(core.nodeFlags(), Number(process.versions.node.split('.')[0]) <= 22 ? ['--experimental-sqlite'] : []);
+  assert.deepStrictEqual(core.nodeFlags('22.5.0'), ['--experimental-sqlite'], '22.5 需 sqlite flag');
+  assert.deepStrictEqual(core.nodeFlags('22.13.0'), [], '22.13+ 不再需要 flag');
+  assert.deepStrictEqual(core.nodeFlags('23.0.0'), ['--experimental-sqlite'], '23.0–23.3 仍需 flag');
+  assert.deepStrictEqual(core.nodeFlags('24.0.0'), [], '24+ 不需要 flag');
+  assert.deepStrictEqual(core.nodeFlags(), core.nodeFlags(process.versions.node));
+  assert.ok(core.nodeVersionIssue('22.4.0'), '22.4 应提示版本过低');
+  assert.strictEqual(core.nodeVersionIssue('22.5.0'), '', '22.5 可用');
   const wd = fs.readFileSync(path.join(ROOT, 'daemon', 'watchdog.js'), 'utf8');
   assert.ok(wd.includes('spawn(process.execPath, [...nodeFlags(), DAEMON]'), 'watchdog 拉起 daemon 必须带 sqlite flag');
   assert.ok(wd.includes("process.platform === 'win32' || process.platform === 'linux'"), 'Linux 自启 daemon 也需 NODE_ENV=development');

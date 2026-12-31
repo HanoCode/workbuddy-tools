@@ -12,15 +12,8 @@ dist/
 .workbuddy/
 
 # 参考快照与开发预览（体积大/临时性）
-temp/workdaddy-orig/
-temp/panel-preview/
-temp/logo-candidates.html
+temp/
 
 # 激活码签发密钥（绝不入库）
 sbin/mint/
 *.pem
-
-temp/
-
-.zcode/
-

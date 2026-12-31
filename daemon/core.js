@@ -64,9 +64,25 @@ function readJson(file, fallback = null) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (_) { return fallback; }
 }
 
-// node:sqlite 在 Node 22.5~22.12 需要 --experimental-sqlite；新版为 no-op，Node 24+ 不需要
-function nodeFlags() {
-  return Number(process.versions.node.split('.')[0]) <= 22 ? ['--experimental-sqlite'] : [];
+// node:sqlite：22.5 引入（需 --experimental-sqlite）；22.13+/23.4+ 无需 flag；<22.5 直接不可用。
+function parseNodeVer(v) {
+  const m = /^(\d+)\.(\d+)\.(\d+)/.exec(String(v || ''));
+  return m ? [Number(m[1]), Number(m[2]), Number(m[3])] : null;
+}
+function nodeFlags(v = process.versions.node) {
+  const p = parseNodeVer(v);
+  if (!p) return [];
+  const [maj, min] = p;
+  if ((maj === 22 && min >= 5 && min < 13) || (maj === 23 && min < 4)) return ['--experimental-sqlite'];
+  return [];
+}
+// 返回null 表示可用；否则返回面向用户的错误文案（daemon 启动前调用，避免顶层 require('node:sqlite') 直接 MODULE_NOT_FOUND）
+function nodeVersionIssue(v = process.versions.node) {
+  const p = parseNodeVer(v);
+  if (!p) return '';
+  const [maj, min] = p;
+  if (maj > 22 || (maj === 22 && min >= 5)) return '';
+  return `Node.js ${v} 版本过低：需要 ≥ 22.5（依赖内置 node:sqlite）。请升级 Node.js 后重试。`;
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -121,4 +137,4 @@ async function withUidLock(key, fn) {
 }
 function uidLockHeld(key) { return uidLocks.has(String(key || '')); }
 
-module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, nodeFlags, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };
+module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, nodeFlags, parseNodeVer, nodeVersionIssue, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };

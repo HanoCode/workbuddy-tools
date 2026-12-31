@@ -661,8 +661,9 @@ test('运行期一键恢复已接线：/api/client/relaunch 免 token，状态�
   const fs = require('node:fs');
   const path = require('node:path');
   const root = path.join(__dirname, '..');
-  const server = fs.readFileSync(path.join(root, 'daemon', 'server.js'), 'utf8');
-  const daemon = fs.readFileSync(path.join(root, 'daemon', 'daemon.js'), 'utf8');
+  const { readServer, readDaemon } = require('./sources.js');
+  const server = readServer();
+  const daemon = readDaemon();
   assert.ok(server.includes("['POST', '/api/client/relaunch', 'clientRelaunch']"));
   assert.ok(server.includes("p === '/api/client/relaunch'"));
   assert.ok(server.includes('id="wd-relaunch"'));
@@ -729,7 +730,7 @@ test('令牌失效判定与官方 UA 版本对齐 health.js 收紧口径/动态�
   assert.ok(/WorkBuddy\/\d+\.\d+\.\d+/.test(adapter.CLIENT_UA['User-Agent']));
   assert.ok(!adapter.CLIENT_UA['User-Agent'].includes('5.14.1'));
   const adapterSrc = fs.readFileSync(path.join(root, 'daemon', 'adapter.js'), 'utf8');
-  const daemon = fs.readFileSync(path.join(root, 'daemon', 'daemon.js'), 'utf8');
+  const daemon = require('./sources.js').readDaemon();
   const health = fs.readFileSync(path.join(root, 'daemon', 'health.js'), 'utf8');
   const needle = '令牌(已)?(失效|过期|无效)';
   assert.ok(adapterSrc.includes(needle) && daemon.includes(needle) && health.includes(needle));
@@ -741,7 +742,7 @@ test('令牌失效判定与官方 UA 版本对齐 health.js 收紧口径/动态�
 test('缓存时序：凭据字节未变不清健康缓存，巡检前不冒充健康', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const daemon = fs.readFileSync(path.join(__dirname, '..', 'daemon', 'daemon.js'), 'utf8');
+  const daemon = require('./sources.js').readDaemon();
   assert.ok(/if \(r && r\.uid && r\.changed\) \{ keyring\.invalidateMem/.test(daemon), '仅凭据真实变化才清缓存');
   assert.ok(/let healthStatus = h \? 'ok' : 'unknown';/.test(daemon), '巡检缓存未命中时显示待巡检而非健康');
 });

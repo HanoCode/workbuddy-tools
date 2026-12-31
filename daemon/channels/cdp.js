@@ -4,11 +4,9 @@
 // 页面加载后补注 + 挂载校验 → Network 认证事件触发账号备份回调。
 // 不做任何页面操作（无输入、无点击、无弹窗处理）。
 // 另注入一条隐藏样式，屏蔽官方开发模式自带的性能浮层（见 PERF_HIDE）。
-const fs = require('node:fs');
-const path = require('node:path');
 const { log, sleep } = require('../core.js');
 
-const PANEL_FILE = path.join(__dirname, '..', '..', 'panel', 'panel.js');
+const panelSource = require('../../panel/panel.js');
 const API_RE = /\/auth|\/token|login|realms/i; // 登录/令牌类请求特征（只看 URL，不读请求体）
 
 // 若用户自行以官方开发模式（NODE_ENV=development）启动客户端，渲染层会常驻性能浮层
@@ -167,7 +165,7 @@ class CdpChannel {
     if (!this.connected) return false;
     await this.hidePerfMonitor();
     let script;
-    try { script = fs.readFileSync(PANEL_FILE, 'utf8'); } catch (e) { this.log(`面板脚本读取失败: ${e.message}`); return false; }
+    try { script = panelSource.source(); } catch (e) { this.log(`面板脚本读取失败: ${e.message}`); return false; }
     script = script
       .replace(/__WD_API__/g, `http://127.0.0.1:${globalThis.WD_PORT || 47832}`)
       .replace(/__WD_TOKEN__/g, String(globalThis.WD_TOKEN || ''));

@@ -20,7 +20,7 @@ const { CdpChannel } = require('../daemon/channels/cdp.js');
 const sessionKeep = require('../daemon/session-keep.js');
 
 test('切换确认弹窗：checkbox 可持久化并在设置页可恢复（面板契约）', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'panel', 'panel.js'), 'utf8');
+  const src = require('./sources.js').readPanel();
   assert.match(src, /id="wd-sw-skip"/, 'checkbox 必须有 id');
   assert.match(src, /m\.querySelector\('#wd-sw-skip'\)\.addEventListener\('change'/, '必须监听勾选变化');
   assert.match(src, /swSkipConfirmSet\(this\.checked\)/, '必须写入 localStorage');

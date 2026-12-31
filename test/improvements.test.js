@@ -205,18 +205,18 @@ test('G 额度与积分刷新：health 支持 force 跳过 5 分钟缓存，面�
     health.invalidate('uForceTest');
   }
   const root = path.join(__dirname, '..');
-  const panel = fs.readFileSync(path.join(root, 'panel', 'panel.js'), 'utf8');
+  const panel = require('./sources.js').readPanel();
   assert.ok(panel.includes('id="wd-refresh"'));
   assert.ok(panel.includes('forceRefresh({ manual:true })'));
   assert.ok(panel.includes('if (Date.now() - (state.lastForceAt || 0) > 60000) forceRefresh();'));
   assert.ok(panel.includes("api('/api/health?refresh=1')"));
   assert.ok(panel.includes('loadFreeQuota(true)'));
-  const serverSrc = fs.readFileSync(path.join(root, 'daemon', 'server.js'), 'utf8');
+  const serverSrc = require('./sources.js').readServer();
   assert.ok(serverSrc.includes("url.searchParams.get('refresh') === '1'"));
 });
 
 test('限免额度提示：限宽换行短列表并标出暂无额度数据的活动模型', () => {
-  const src = fs.readFileSync(path.join(__dirname, '..', 'panel', 'panel.js'), 'utf8');
+  const src = require('./sources.js').readPanel();
   assert.match(src, /\.wdtip\{[^}]*white-space:pre-line[^}]*max-width:260px/, 'tooltip 必须限宽并支持换行');
   const m = src.match(/function freeQuotaTip\(fq, low\)\{[\s\S]*?\n\}/);
   assert.ok(m, '缺少 freeQuotaTip');

@@ -61,9 +61,20 @@ function daemonEnv(cfg) {
   if (cfg.appBin) env.WD_APP_BIN = cfg.appBin;
   return env;
 }
-// node:sqlite 在 Node 22.5~22.12 需要该 flag；新版为 no-op，Node 24+ 不需要
-function nodeFlags() {
-  return Number(process.versions.node.split('.')[0]) <= 22 ? ['--experimental-sqlite'] : [];
+// node:sqlite：22.5 引入（需 --experimental-sqlite）；22.13+/23.4+ 无需 flag（与 daemon/core.js 同口径）
+function nodeFlags(v = process.versions.node) {
+  const m = /^(\d+)\.(\d+)\./.exec(String(v || ''));
+  if (!m) return [];
+  const maj = Number(m[1]), min = Number(m[2]);
+  if ((maj === 22 && min >= 5 && min < 13) || (maj === 23 && min < 4)) return ['--experimental-sqlite'];
+  return [];
+}
+function nodeVersionIssue(v = process.versions.node) {
+  const m = /^(\d+)\.(\d+)\./.exec(String(v || ''));
+  if (!m) return '';
+  const maj = Number(m[1]), min = Number(m[2]);
+  if (maj > 22 || (maj === 22 && min >= 5)) return '';
+  return `Node.js ${v} 版本过低：需要 ≥ 22.5（依赖内置 node:sqlite）。请升级 Node.js 后重试。`;
 }
 function pidAlive(pid) {
   if (!pid || !Number.isInteger(pid) || pid <= 0) return false;
@@ -322,6 +333,8 @@ async function main() {
     console.log('  watchdog start|stop|status    守护进程管理（异常退出指数退避重启）');
     return 0;
   }
+  const issue = nodeVersionIssue();
+  if (issue) { console.error('✗ ' + issue); return 1; }
   const argv = raw.filter((a) => !a.startsWith('--'));
   const cmd = argv[0] || 'status';
   const cfg = resolveConfig();
@@ -334,5 +347,5 @@ async function main() {
   return 1;
 }
 
-module.exports = { resolveConfig, daemonEnv, nodeFlags, PROFILES, localVersion, shouldReplaceDaemon, acquireLauncherLock };
+module.exports = { resolveConfig, daemonEnv, nodeFlags, nodeVersionIssue, PROFILES, localVersion, shouldReplaceDaemon, acquireLauncherLock };
 if (require.main === module) main().then((c) => { process.exitCode = c; }, (e) => { console.error(e.message); process.exitCode = 1; });

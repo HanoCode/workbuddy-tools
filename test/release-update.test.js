@@ -82,9 +82,10 @@ test('release-updater: status 结构（当前版本/形态/阶段）', () => {
 });
 
 test('release-updater: server/daemon/panel 接线与更新入口', () => {
-  const server = fs.readFileSync(path.join(repo, 'daemon', 'server.js'), 'utf8');
-  const daemon = fs.readFileSync(path.join(repo, 'daemon', 'daemon.js'), 'utf8');
-  const panel = fs.readFileSync(path.join(repo, 'panel', 'panel.js'), 'utf8');
+  const { readServer, readDaemon, readPanel } = require('./sources.js');
+  const server = readServer();
+  const daemon = readDaemon();
+  const panel = readPanel();
   for (const s of ["'/api/release/status', 'releaseStatus'", "'/api/release/check', 'releaseCheck'", "'/api/release/apply', 'releaseApply'"]) {
     assert.ok(server.includes(s), 'server 缺少路由: ' + s);
   }

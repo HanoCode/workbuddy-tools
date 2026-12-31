@@ -51,14 +51,21 @@ function setAutoSwitcher(fn) { autoSwitchFn = fn; }
 function setRestartFn(fn) { restartFn = fn; }
 
 // 一轮巡签：返回结果数组；同时落盘状态（面板/控制台读）
+// 授权策略（单点，纯函数便于单测）：
+//   · manual/activation 触发：仅豁免「签到阶段」的 Pro 门与时间门（面板「立即执行」签到免费）；
+//   · 巡收 / 成长补缺 / 夜猫子 / 令牌保活 / 活跃保活 / 自动切号等自动化阶段始终要求有效授权。
+function stagePolicy(trigger, licensed) {
+  const manual = trigger === 'manual' || trigger === 'activation';
+  return { manual, checkin: manual || licensed === true, pro: licensed === true };
+}
+
 async function runOnce(trigger = 'tick') {
   if (running) return { ok: true, skipped: '上一轮仍在执行', running: true };
   running = true;
   const startedAt = Date.now();
   sleep.beginTask(); // until-done 模式：任务期间阻止休眠，结束自动恢复
-  // Pro 门（免费层=手动工具，Pro 层=无人值守自动化）：manual/activation 是用户显式动作，单轮豁免；
-  // 自动更新巡检（autoUpdateTick）独立于本函数，永不受限。激活热生效：下一拍自然恢复（isPro 实时读缓存）。
-  const pro = trigger === 'manual' || trigger === 'activation' || license.isPro();
+  const pol = stagePolicy(trigger, license.isPro());
+  const pro = pol.pro;
   try {
     const cfg = loadConfig();
     // 单轮时间预算：超预算的账号标 DEFERRED（不计失败，留下一轮），避免账号多时某一拍拖到下一拍
@@ -73,9 +80,9 @@ async function runOnce(trigger = 'tick') {
       deferred.push({ uid: a.uid, nickname: a.nickname, stage, deferred: true, reason: '本轮预算耗尽，留待下一轮' });
     };
     // 签到门控（autoCheckin 开关 + checkinAfter 时间窗）：约束签到阶段本身，boot/tick 一视同仁；
-    // manual（面板「立即执行」）视为用户显式动作，不受两者约束。巡收/补缺等由各自开关独立决定。
+    // manual（面板「立即执行」）视为用户显式动作，不受两者约束。
     const gate = (function checkinGate() {
-      if (trigger === 'manual' || trigger === 'activation') return { ok: true };
+      if (pol.manual) return { ok: true };
       if (!pro) return { ok: false, why: '自动化需激活（免费版可单账号手动：wd checkin <uid>）' };
       if (cfg.autoCheckin !== true) return { ok: false, why: '自动签到已关闭' };
       const after = String(cfg.checkinAfter || '');
@@ -411,4 +418,4 @@ function stop() {
   if (updateTimer) { clearInterval(updateTimer); updateTimer = null; }
 }
 
-module.exports = { start, stop, runOnce, status, loadConfig, saveConfig, setAutoSwitcher, setRestartFn, autoUpdateTick };
+module.exports = { start, stop, runOnce, status, loadConfig, saveConfig, setAutoSwitcher, setRestartFn, autoUpdateTick, stagePolicy };

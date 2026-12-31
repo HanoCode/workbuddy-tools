@@ -1,4 +1,7 @@
 'use strict';
+// updater.js —— 【已弃用的兼容通道】自定义 feed 更新（ed25519 验签 + journal 回滚）。
+// 默认更新路径已统一为 release-updater.js（GitHub Releases，/api/release/*）；本模块仅为配置了
+// 自定义 feed 的老用户保留，不再新增能力。新增更新需求请只改 release-updater.js。
 // updater.js —— 静默自动更新参考实现（清单校验 + SHA-256 + 暂存 + journal 回滚）。
 // 流程：check（拉清单）→ download（下载归档，SHA-256 必须匹配）→ 解包暂存（防路径穿越）→ apply（备份旧文件 + 落 journal + 覆盖）→ 重启 daemon → 启动时 finalize 确认新版本；失败可 rollback。
 // 清单格式（HTTPS JSON）：
