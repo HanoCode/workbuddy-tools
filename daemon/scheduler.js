@@ -250,6 +250,7 @@ async function runOnce(trigger = 'tick') {
           poolSelect: require('./pool-select.js').pruneState(),
           usage: require('./usage.js').pruneOld(90),
           sessionSyncBak: require('./session-sync.js').pruneBackups(7),
+          sessionLineageBak: require('./session-copy.js').pruneSyncBackups(30),
         };
         const st2 = stateRead(); st2.lastCleanupAt = Date.now(); st2.lastCleanup = cleaned; stateSave(st2);
         if (Object.values(cleaned).some((n) => n > 0)) log('scheduler', `状态清理：限流 ${cleaned.ratelimit} · 活跃 ${cleaned.keepalive} · 令牌 ${cleaned.tokenKeepalive} · 会话维护 ${cleaned.sessionMaint} · 用量 ${cleaned.usage} · 同步备份 ${cleaned.sessionSyncBak}`);

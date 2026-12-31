@@ -45,9 +45,25 @@ function decryptJSON(envelope, passphrase) {
   return JSON.parse(pt);
 }
 
-// 导出：全部账号备份（含应用级）→ 加密文件落 DATA_DIR/exports/
-function exportPool(passphrase) {
+// 导出目标目录校验：自定义目录须为已存在的绝对路径（拒绝相对路径/文件/不存在目录，防路径穿越）
+function resolveExportDir(outDir) {
+  if (outDir == null || String(outDir).trim() === '') return { dir: EXPORTS_DIR, custom: false };
+  let raw = String(outDir).trim();
+  if (raw === '~') raw = require('node:os').homedir();
+  else if (raw.startsWith('~/')) raw = path.join(require('node:os').homedir(), raw.slice(2));
+  if (!path.isAbsolute(raw) || raw.includes('\0')) return { error: '保存目录必须是绝对路径' };
+  const dir = path.resolve(raw);
+  try {
+    if (!fs.statSync(dir).isDirectory()) return { error: '保存目录不是文件夹：' + dir };
+  } catch (_) { return { error: '保存目录不存在：' + dir }; }
+  return { dir, custom: true };
+}
+
+// 导出：全部账号备份（含应用级）→ 加密文件落指定目录（默认 DATA_DIR/exports/）
+function exportPool(passphrase, outDir) {
   if (!passphrase || String(passphrase).length < 6) return { ok: false, error: '口令至少 6 位' };
+  const target = resolveExportDir(outDir);
+  if (target.error) return { ok: false, error: target.error };
   const accounts = [];
   let files = [];
   try { files = fs.readdirSync(pool.ACCOUNTS_DIR).filter((f) => f.endsWith('.info')); } catch (_) {}
@@ -67,14 +83,14 @@ function exportPool(passphrase) {
     meta: (() => { try { return JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'meta.json'), 'utf8')); } catch (_) { return { accounts: {} }; } })(),
     models: Object.entries(models.managedRead()).map(([id, m]) => ({ id, name: m.name, url: m.url, apiKey: m.apiKey })),
   };
-  fs.mkdirSync(EXPORTS_DIR, { recursive: true });
+  fs.mkdirSync(target.dir, { recursive: true });
   const d = new Date();
   const p = (n) => String(n).padStart(2, '0');
-  const file = path.join(EXPORTS_DIR, `workdaddy-pool-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.wdpool`);
+  const file = path.join(target.dir, `workdaddy-pool-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.wdpool`);
   const env = encryptJSON(body, passphrase);
   atomicWrite(file, JSON.stringify(env), 0o600);
   log('transfer', `号池导出 ${accounts.length} 账号 → ${path.basename(file)}`);
-  return { ok: true, file, accounts: accounts.length, models: body.models.length, note: '文件已写入本机 exports 目录（0600）' };
+  return { ok: true, file, accounts: accounts.length, models: body.models.length, note: target.custom ? '文件已写入指定目录（0600）' : '文件已写入本机 exports 目录（0600）' };
 }
 
 // 导入 uid 白名单：与 pool.switchAccount 同源的字符集，但额外禁止点开头（导入 uid 来自外部信封，需防路径意外）

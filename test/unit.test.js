@@ -356,6 +356,25 @@ test('记忆迁移：并入、幂等、源更新刷新、链式剥离', () => {
   assert.ok(after5.includes('包含 $& 特殊串的记忆'), '替换特殊字符不被解释');
 });
 
+test('号池导出：自定义目录与非法目录校验', () => {
+  const transfer = require('../daemon/transfer.js');
+  const pool = require('../daemon/pool.js');
+  fs.mkdirSync(pool.ACCOUNTS_DIR, { recursive: true });
+  fs.writeFileSync(path.join(pool.ACCOUNTS_DIR, 'u-export.info'), JSON.stringify({ account: { uid: 'u-export', nickname: 'T' } }), { mode: 0o600 });
+  const custom = path.join(TMP, 'my-exports');
+  fs.mkdirSync(custom, { recursive: true });
+  const r = transfer.exportPool('pass123456', custom);
+  assert.strictEqual(r.ok, true);
+  assert.ok(r.file.startsWith(custom + path.sep), '应写入指定目录');
+  assert.strictEqual(JSON.parse(fs.readFileSync(r.file, 'utf8')).format, 'workdaddy-pool');
+  assert.strictEqual(fs.statSync(r.file).mode & 0o777, 0o600);
+  assert.strictEqual(transfer.exportPool('pass123456', 'relative/dir').ok, false);
+  assert.strictEqual(transfer.exportPool('pass123456', path.join(TMP, 'not-exist')).ok, false);
+  const def = transfer.exportPool('pass123456');
+  assert.strictEqual(def.ok, true);
+  assert.ok(def.file.includes(path.join('data', 'exports') + path.sep), '留空应写默认 exports');
+});
+
 test.after(() => { try { fs.rmSync(TMP, { recursive: true, force: true }); } catch (_) {} });
 
 // ---- 启动引导（boot-client.js，原版 launcher 冷启动语义） ----

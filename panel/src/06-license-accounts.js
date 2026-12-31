@@ -392,17 +392,19 @@ function healthFlow(id) {
 function exportFlow() {
   if (licLocked()) { licNudge('号池加密导出'); return; }
   var m = openModal('加密导出号池',
-    '<div class="hint" style="margin-bottom:10px">将全部账号备份（含应用级凭据）打包为 AES-256-GCM 加密文件，写入本机 <b>WorkDaddy/exports/</b>。口令用于加密，不会保存——忘记将无法解密。</div>' +
+    '<div class="hint" style="margin-bottom:10px">将全部账号备份（含应用级凭据）打包为 AES-256-GCM 加密文件，写入指定目录（默认本机 <b>WorkDaddy/exports/</b>）。口令用于加密，不会保存——忘记将无法解密。</div>' +
+    '<input id="wd-exp-dir" type="text" placeholder="保存目录（绝对路径，留空用默认 exports）" style="width:100%;padding:8px 10px;border:1px solid var(--wline);border-radius:9px;background:var(--wsoft);color:var(--wtext);font-size:13px;outline:none;margin-bottom:8px">' +
     '<input id="wd-exp-pw" type="password" placeholder="加密口令（≥6 位）" style="width:100%;padding:8px 10px;border:1px solid var(--wline);border-radius:9px;background:var(--wsoft);color:var(--wtext);font-size:13px;outline:none;margin-bottom:8px">' +
     '<div id="wd-exp-st" class="hint"></div>',
     '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-exp-go">导出</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
   m.querySelector('#wd-exp-go').addEventListener('click', function(){
     var pw = m.querySelector('#wd-exp-pw').value;
+    var dir = m.querySelector('#wd-exp-dir').value.trim();
     if (pw.length < 6) { m.querySelector('#wd-exp-st').innerHTML = '<span class="errc">口令至少 6 位</span>'; return; }
     var go = m.querySelector('#wd-exp-go'); go.disabled = true;
     m.querySelector('#wd-exp-st').innerHTML = '<span class="spin"></span> 加密导出中…';
-    api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ passphrase:pw }) })
+    api('/api/export', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ passphrase:pw, dir:dir }) })
       .then(function(r){
         m.querySelector('#wd-exp-st').innerHTML = '<span class="okc" style="font-weight:600">✓ 已导出 ' + esc(String(r.accounts)) + ' 个账号</span><div class="hint" style="word-break:break-all">' + esc(r.file) + '</div>';
         m.querySelector('.bf').innerHTML = '<button class="btn pri" data-done>完成</button>';
@@ -416,12 +418,24 @@ function importFlow() {
   if (licLocked()) { licNudge('号池导入'); return; }
   var m = openModal('加密导入号池',
     '<div class="hint" style="margin-bottom:10px">选择 .wdpool 导出文件并输入原口令；同名且同字节的备份会跳过，当前登录不受影响。</div>' +
-    '<input id="wd-imp-file" type="file" accept=".wdpool,application/json" style="width:100%;font-size:12px;margin-bottom:8px;color:var(--wt2)">' +
+    '<div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">' +
+      '<button type="button" class="btn" id="wd-imp-pick">选择文件</button>' +
+      '<span id="wd-imp-fname" style="min-width:0;flex:1;font-size:12px;color:var(--wt2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap">未选择文件</span>' +
+      '<input id="wd-imp-file" type="file" accept=".wdpool,application/json" style="display:none">' +
+    '</div>' +
     '<input id="wd-imp-pw" type="password" placeholder="解密口令" style="width:100%;padding:8px 10px;border:1px solid var(--wline);border-radius:9px;background:var(--wsoft);color:var(--wtext);font-size:13px;outline:none;margin-bottom:8px">' +
     '<div id="wd-imp-st" class="hint"></div>',
     '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-imp-go" disabled>导入</button>');
   m.querySelector('[data-x]').addEventListener('click', closeModal);
-  m.querySelector('#wd-imp-file').addEventListener('change', function(){ m.querySelector('#wd-imp-go').disabled = !this.files || !this.files[0]; });
+  var impFile = m.querySelector('#wd-imp-file');
+  var impName = m.querySelector('#wd-imp-fname');
+  m.querySelector('#wd-imp-pick').addEventListener('click', function(){ impFile.click(); });
+  impFile.addEventListener('change', function(){
+    var f = this.files && this.files[0];
+    impName.textContent = f ? f.name : '未选择文件';
+    impName.style.color = f ? 'var(--wtext)' : 'var(--wt2)';
+    m.querySelector('#wd-imp-go').disabled = !f;
+  });
   m.querySelector('#wd-imp-go').addEventListener('click', function(){
     var f = m.querySelector('#wd-imp-file').files[0];
     var pw = m.querySelector('#wd-imp-pw').value;

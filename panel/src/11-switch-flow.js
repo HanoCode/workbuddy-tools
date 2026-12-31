@@ -41,6 +41,17 @@ function oauthFlow() {
 
 /* ---------------- 切换流程（异步任务 + 轮询，导航/重启不中断请求） ---------------- */
 var SW_TASK_KEY = 'wd-switch-task';
+function wdCurrentConvId() {
+  try {
+    var c = window.wb && window.wb.conversations;
+    if (c && c.currentId) return String(c.currentId);
+    var root = document.querySelector('.cr-document[data-root-id]');
+    if (root && root.getAttribute('data-root-id')) return String(root.getAttribute('data-root-id'));
+    var sel = document.querySelector('[data-conversation-id].active,[data-conversation-id][aria-selected="true"],[data-conversation-id][class*="active"]');
+    if (sel) return String(sel.getAttribute('data-conversation-id') || sel.getAttribute('data-id') || '');
+  } catch (_) {}
+  return '';
+}
 function swTaskSet(taskId){ try { localStorage.setItem(SW_TASK_KEY, JSON.stringify({ taskId:taskId, at:Date.now() })); } catch(_){} }
 function swTaskClear(){ try { localStorage.removeItem(SW_TASK_KEY); } catch(_){} }
 function swTaskGet(){ try { return JSON.parse(localStorage.getItem(SW_TASK_KEY) || 'null'); } catch(_){ return null; } }
@@ -164,7 +175,7 @@ function switchFlow(id, btn, opts) {
     : '';
   var m = openModal((opts.relogin ? '重新登录 · ' : '切换到「') + esc(a ? a.nickname : id) + (opts.relogin ? '' : '」'),
     reloginHint +
-    '<div class="hint" style="margin-bottom:12px">将执行：备份当前 → 写入目标凭据 → 会话保留（后台全量复制源账号会话）+ 记忆迁移 → 页面导航生效（必要时自动重启客户端）；不阻塞使用，中途退出也会在后台补同步。</div>' +
+    '<div class="hint" style="margin-bottom:12px">将执行：备份当前 → 写入目标凭据 → 血缘会话保留（语义增量合并、当前会话优先、冲突建分支）+ 记忆迁移 → 页面导航生效（必要时自动重启客户端）；不阻塞使用，中途退出也会在后台补同步。</div>' +
     '<div class="steps" id="wd-sw"></div>',
     '<label style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--wt2);margin-right:auto"><input type="checkbox" id="wd-sw-skip"> 下次不再提示</label>' +
     '<button class="btn" data-x>取消</button><button class="btn pri" id="wd-sw-go">开始切换</button>');
@@ -201,7 +212,7 @@ function runSwitch(id, opts, m) {
     var okc = '<span style="color:var(--wg-t)">' + ICONS.check + '</span>';
     var spin = '<span class="spin"></span>';
     mark(0,'doing',spin);
-    api('/api/switch', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id})})
+    api('/api/switch', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:id, currentConversationId: wdCurrentConvId()})})
       .then(function(r){
         if (!r.taskId) return r; // 兼容旧版 daemon：直接返回结果
         swTaskSet(r.taskId);

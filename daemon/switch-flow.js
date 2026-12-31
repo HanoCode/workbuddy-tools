@@ -10,15 +10,16 @@ const sessionMaint = require('./session-maint.js');
 const convert = require('./convert.js');
 const authstate = require('./authstate.js');
 const sessionKeep = require('./session-keep.js');
+const sessionCopy = require('./session-copy.js');
 const memoryKeep = require('./memory-keep.js');
 
 function createSwitchFlow({ cdp, cdpPort }) {
 // 切换互斥锁：防止并发 /api/switch 交叉写登录文件（原版 assertAccountSwitchIdle 语义）
 let switchInFlight = null;
-async function switchAccountFlow(id, taskId = null) {
+async function switchAccountFlow(id, taskId = null, opts = {}) {
   if (switchInFlight) return { ok: false, error: '切换进行中，请稍候', busy: true };
   switchInFlight = (async () => {
-    try { return await withUidLock('#store', () => switchImpl(id, taskId)); }
+    try { return await withUidLock('#store', () => switchImpl(id, taskId, opts)); }
     finally { switchInFlight = null; }
   })();
   return switchInFlight;
@@ -40,16 +41,17 @@ function switchTaskProgress(p) {
   const now = Date.now();
   if (now - switchProgFlushAt > 2000) { switchProgFlushAt = now; switchTaskPersist(); }
 }
-function switchStart(id) {
-  // 同时检查任务状态与互斥锁：自动切号进行中（无 switchTask）时面板切换直接 busy 拒绝，
-  // 不再创建一个注定失败的"已完成"任务
-  if ((switchTask && switchTask.status === 'running') || switchInFlight) return { ok: false, error: '切换进行中，请稍候', busy: true };
+function switchStart(id, opts = {}) {
+  // 同时检查任务状态、互斥锁与会话同步队列：自动切号或血缘同步未完成时直接 busy 拒绝
+  if ((switchTask && switchTask.status === 'running') || switchInFlight || !sessionCopy.copyIdle()) return { ok: false, error: '切换进行中，请稍候', busy: true };
   const taskId = crypto.randomBytes(8).toString('hex');
   const src = pool.readCurrent();
+  const openSessionId = String((opts && opts.currentConversationId) || '').trim();
   switchTask = { taskId, status: 'running', startedAt: Date.now(), phase: 'started',
-    id: String(id), srcUid: src ? src.uid : null, dstUid: String(id), keep: null, mem: null, result: null, error: null };
+    id: String(id), srcUid: src ? src.uid : null, dstUid: String(id), keep: null, mem: null, copy: null, result: null, error: null,
+    openSessionId: require('./session-lineage.js').validSessionId(openSessionId) ? openSessionId : '' };
   switchTaskPersist();
-  switchAccountFlow(id, taskId).then((result) => {
+  switchAccountFlow(id, taskId, { openSessionId: switchTask.openSessionId }).then((result) => {
     if (switchTask && switchTask.taskId === taskId) {
       switchTask.status = 'done'; switchTask.result = result; switchTask.finishedAt = Date.now();
       switchTaskPersist();
@@ -82,6 +84,19 @@ async function switchImpl(id, taskId = null) {
   // 账号个性化跟随切换（默认关）：离开账号快照 → 目标账号写回（旧布局才需要）
   let personaResult = null;
   try { personaResult = persona.onSwitch(before && before.uid, id); } catch (e) { log('persona', `切换钩子异常: ${e.message}`); }
+
+  // 切号前捕获当前会话归属与源账号置顶（渲染层切号后会立即变身份）
+  let openSessionId = String((opts && opts.openSessionId) || '');
+  if (openSessionId && before && before.uid) {
+    try {
+      const db = new (require('node:sqlite').DatabaseSync)(require('./platform-paths.js').dbFile(), { readOnly: true });
+      try {
+        const row = db.prepare('SELECT user_id FROM sessions WHERE id = ? AND deleted_at IS NULL').get(openSessionId);
+        if (!row || String(row.user_id || '') !== String(before.uid)) openSessionId = '';
+      } finally { db.close(); }
+    } catch (_) { openSessionId = ''; }
+  }
+  try { await sessionMaint.pinsRefreshFromRenderer(cdp); } catch (_) {}
 
   const r = pool.switchAccount(id);
   if (!r.ok) return r;
@@ -135,13 +150,30 @@ async function switchImpl(id, taskId = null) {
   // 目标身份就绪后尝试落地置顶队列（失败留队列静默降级）
   try { await sessionMaint.pinsFlush(cdp); } catch (_) {}
 
-  // 会话保留 + 记忆迁移：身份已生效，会话同步后台进行（进度仍经 switchTask 上报面板），
-  // 不再让用户等完整量复制才看到新账号；失败不阻断切换。
-  let keep = null, mem = null;
+  // 会话血缘同步：身份已生效，启动串行同步队列（语义快照合并 / 双向延续 / 冲突分支 /
+  // 当前会话退避重试 / 完成后刷新目标列表）。等待队列完成再上报结果，进度实时透传面板。
+  let keep = null, mem = null, copy = null;
   if (before && before.uid) {
-    try { keep = await sessionKeep.preserveSessions(before.uid, r.uid, 0, switchTaskProgress); } // 0 = 源账号全量；进度实时上报面板
-    catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; log('switch', `会话保留异常: ${e.message}`); }
-    if (taskMine) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
+    try {
+      const job = sessionCopy.startCopyJob({
+        cdp, sourceUid: before.uid, targetUid: r.uid, openSessionId,
+        onProgress: (p) => switchTaskProgress({ ...p, total: p.total || 0 }),
+      });
+      copy = await job.completion;
+    } catch (e) {
+      copy = { status: 'error', copied: 0, skipped: 0, failed: 1, conflicts: 0, total: 0, error: e.message };
+      log('switch', `会话血缘同步异常: ${e.message}`);
+    }
+    keep = {
+      copied: copy.copied || 0, skipped: copy.skipped || 0,
+      failed: (copy.failed || 0) + (copy.conflicts || 0), total: copy.total || 0,
+      reason: copy.error || null,
+    };
+    if (taskMine) {
+      switchTask.phase = 'keep-done'; switchTask.keep = keep;
+      switchTask.copy = { status: copy.status, total: copy.total, openSessionTargetId: copy.openSessionTargetId || '' };
+      switchTaskPersist();
+    }
     try {
       sessionKeep.historyAppend({
         from: before.uid, fromNickname: before.nickname,
@@ -154,7 +186,7 @@ async function switchImpl(id, taskId = null) {
     catch (e) { mem = { migrated: 0, skipped: 1, reason: e.message }; }
     if (taskMine) { switchTask.phase = 'mem-done'; switchTask.mem = mem; switchTaskPersist(); }
   }
-  return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
+  return { ok: true, changed: true, uid: r.uid, nickname: r.nickname, keep, mem, copy: copy && { status: copy.status, openSessionTargetId: copy.openSessionTargetId || '' }, effect, persona: personaResult && !personaResult.skipped ? personaResult : undefined, previous: before ? { uid: before.uid, nickname: before.nickname } : null };
 }
 
 function recoverSwitchTask() {
@@ -181,8 +213,15 @@ function recoverSwitchTask() {
           // 不再因 phase==='keep-done' 直接跳过导致中断/删副本后永久缺会话
           let keep = null;
           {
-            try { keep = await sessionKeep.preserveSessions(t.srcUid, t.dstUid, 0, switchTaskProgress); }
-            catch (e) { keep = { copied: 0, skipped: 0, failed: 0, reason: e.message }; }
+            let copy = null;
+            try {
+              copy = await sessionCopy.startCopyJob({
+                cdp, sourceUid: t.srcUid, targetUid: t.dstUid, openSessionId: t.openSessionId || '',
+                onProgress: (p) => switchTaskProgress({ ...p, total: p.total || 0 }),
+              }).completion;
+            } catch (e) { copy = { copied: 0, skipped: 0, failed: 1, error: e.message }; }
+            keep = { copied: copy.copied || 0, skipped: copy.skipped || 0,
+              failed: (copy.failed || 0) + (copy.conflicts || 0), total: copy.total || 0, reason: copy.error || null };
             if (switchTask && switchTask.taskId === t.taskId) { switchTask.phase = 'keep-done'; switchTask.keep = keep; switchTaskPersist(); }
           }
           let mem = t.mem || null;
@@ -206,7 +245,7 @@ function recoverSwitchTask() {
 }
 
 // 切换事务进行中（含自动切号与恢复流程；watchdog 切号宽限窗依赖）
-function switchRunning() { return !!(switchTask && switchTask.status === 'running') || !!switchInFlight; }
+function switchRunning() { return !!(switchTask && switchTask.status === 'running') || !!switchInFlight || !sessionCopy.copyIdle(); }
   return { switchAccountFlow, switchStart, switchPoll, switchRunning, recoverSwitchTask };
 }
 module.exports = { createSwitchFlow };

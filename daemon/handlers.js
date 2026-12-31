@@ -362,7 +362,7 @@ const handlers = {
   },
 
   // ---- 号池加密导出/导入 ----
-  exportPool(patch) { return transfer.exportPool((patch || {}).passphrase); },
+  exportPool(patch) { return transfer.exportPool((patch || {}).passphrase, (patch || {}).dir); },
   importPool(patch) { return transfer.importPool((patch || {}).passphrase, (patch || {}).envelope); },
 
   // ---- 能力矩阵（启动自检 / 加固） ----

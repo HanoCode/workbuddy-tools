@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > 把号池管理从「反复点、手动记」变成「一个面板、一套本地服务」。
-> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.6 | macOS / Windows / Linux | AGPL-3.0
+> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.7 | macOS / Windows / Linux | AGPL-3.0
 
 [English](./README.en.md) · [LICENSE](./LICENSE) · [完整控制台](http://127.0.0.1:47832/console)
 
@@ -188,7 +188,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.pl
 
 面板断连后自动退避重连（2s→20s），daemon 恢复无需刷新页面。
 
-## 激活与 Pro 功能
+## 激活与 Pro 功能（不收费）
 
 基础功能永久免费（账号池管理、切换、单账号手动签到、健康巡检、会话维护、模型管理、自动更新——全部手动能力）。**无人值守自动化**为 Pro 能力，需一次激活（永久有效，无到期、无续期、版本更新不触发重验）：
 
@@ -196,7 +196,7 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.workdaddy.lite.cn.pl
 - 批量签到（`wd checkin` 全池）、号池加密导出/导入（跨机迁移）、配置包
 - WorkBuddy 家族多实例管理、会话增量同步、积分用量云同步
 
-**激活方式**：关注公众号 **科技毒瘤君** → 发送关键词 → 整段粘贴验证码。客户端面板「账号」页有激活卡片（可收起，不打扰）；CLI 用 `wd activate <验证码>`。
+**激活方式**：关注公众号 **科技毒瘤君** → 发送关键词: MD → 整段粘贴验证码。客户端面板「账号」页有激活卡片（可收起，不打扰）；CLI 用 `wd activate <验证码>`。
 
 设计原则（防打扰）：不弹窗、激活后界面无痕迹、未激活不锁死任何已有功能（免费层永远可用，最坏情况就是回落免费层）；源码自建构建（`daemon/license.js` 未嵌入公钥）默认全功能开放、激活 UI 不出现。
 

@@ -12,9 +12,10 @@ module.exports = async function handleCoreRoutes({ req, res, url, p, json, readB
       if (req.method === 'POST' && p === '/api/backup') { const r = await handlers.backup(); return json(r ? 200 : 500, { ok: !!r, ...(r || { ok: false, error: '无可备份的登录文件（客户端尚未登录或文件不可读）' }) }); }
       if (req.method === 'POST' && p === '/api/switch') {
         const body = await readBody(req, 64 * 1024);
-        let id = ''; try { id = String(JSON.parse(body).id || ''); } catch (_) {}
+        let id = '', currentConversationId = '';
+        try { const j = JSON.parse(body); id = String(j.id || ''); currentConversationId = String(j.currentConversationId || ''); } catch (_) {}
         if (!id) return json(400, { ok: false, error: '缺少账号 id' });
-        const r = await handlers.switchStart(id);
+        const r = await handlers.switchStart(id, { currentConversationId });
         return json(r.ok ? 200 : 400, r);
       }
       if (req.method === 'POST' && p === '/api/inject') { const r = await handlers.inject(); return json(200, { ok: !!r }); }
@@ -211,8 +212,9 @@ module.exports = async function handleCoreRoutes({ req, res, url, p, json, readB
       // ---- 号池加密导出/导入 ----
       if (req.method === 'POST' && p === '/api/export') {
         const body = await readBody(req, 4096);
-        let passphrase = ''; try { passphrase = String(JSON.parse(body || '{}').passphrase || ''); } catch (_) {}
-        const r = handlers.exportPool({ passphrase });
+        let passphrase = '', dir = '';
+        try { const j = JSON.parse(body || '{}'); passphrase = String(j.passphrase || ''); dir = String(j.dir || '').trim(); } catch (_) {}
+        const r = handlers.exportPool({ passphrase, dir });
         return json(r.ok ? 200 : 400, r);
       }
       if (req.method === 'POST' && p === '/api/import') {

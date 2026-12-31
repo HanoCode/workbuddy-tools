@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > Turn multi-account upkeep from endless clicking into one floating panel backed by one local service.
-> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.5.6 | macOS / Windows / Linux | AGPL-3.0
+> **Account pool · Session continuity · Auto check-in · Free-quota tracking · External models** | v0.5.7 | macOS / Windows / Linux | AGPL-3.0
 
 [简体中文](./README.md) · [LICENSE](./LICENSE) · [Full Console](http://127.0.0.1:47832/console)
 
