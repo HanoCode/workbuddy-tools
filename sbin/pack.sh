@@ -48,7 +48,8 @@ for name in ('Start', 'Stop', 'Status'):
 # 根目录静默无窗入口（供双击与安装器快捷方式使用；scripts/ 内同名 VBS 保留）
 (dst / 'Start-WorkBuddy-Tools.vbs').write_bytes((src / 'Start-WorkBuddy-Tools-Hidden.vbs').read_bytes())
 # 由 scripts/assets/app-icon.svg 生成的 Windows 多尺寸图标（SetupIconFile / 快捷方式 / 托盘气泡共用）
-(src / 'assets' / 'app-icon.ico').replace(dst / 'app-icon.ico')
+# 必须拷贝：Path.replace 是移动，会删掉仓库源 ico 并让后续平台（linux）的 cp -R scripts 漏掉它
+(dst / 'app-icon.ico').write_bytes((src / 'assets' / 'app-icon.ico').read_bytes())
 PY
   else
     for c in start stop status; do

@@ -30,7 +30,8 @@ test('Windows: 安装器与快捷方式使用项目 logo 图标而非 wscript �
   for (const l of iconLines) assert.ok(l.includes('IconFilename: "{app}\\app-icon.ico"'), `快捷方式缺图标: ${l}`);
 
   const pack = read('sbin', 'pack.sh');
-  assert.ok(pack.includes("(src / 'assets' / 'app-icon.ico').replace(dst / 'app-icon.ico')"), 'win64 包应带上 app-icon.ico');
+  assert.ok(pack.includes("(dst / 'app-icon.ico').write_bytes((src / 'assets' / 'app-icon.ico').read_bytes())"), 'win64 根目录应拷贝 app-icon.ico');
+  assert.ok(!pack.includes(".replace(dst / 'app-icon.ico')"), '不得移动仓库源 ico（会删除源文件并破坏后续平台打包）');
   assert.ok(pack.includes("('{{ICON}}', win_stage + '\\\\app-icon.ico')"), 'pack.sh 应替换 {{ICON}} 占位');
 });
 
