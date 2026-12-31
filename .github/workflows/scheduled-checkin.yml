@@ -1,0 +1,26 @@
+# 可选云端定时签到：默认不产生任何效果，除非在仓库 Secrets 里显式配置 WD_CLOUD_ACCOUNTS。
+# 凭据格式见 scripts/cloud-checkin.js 头部（JSON 数组或 base64(JSON)：[{ uid, token, domain? }]）。
+# 风险：签到接口由桌面端逆向，官方改版即可能失效；凭据离开本机后由 GitHub Secrets 保管。
+# 本机默认数据面（daemon / 系统定时签到）不依赖本工作流，可随时停用而不影响其它能力。
+name: Scheduled Checkin (optional)
+
+on:
+  schedule:
+    - cron: '5 1 * * *' # 01:05 UTC = 09:05 UTC+8
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Cloud checkin (explicit opt-in)
+        env:
+          WD_CLOUD_ACCOUNTS: ${{ secrets.WD_CLOUD_ACCOUNTS }}
+        run: node scripts/cloud-checkin.js
