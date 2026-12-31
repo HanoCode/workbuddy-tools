@@ -188,11 +188,30 @@ function paintUpdateModal(){
   var min = m.querySelector('[data-close-x]'); if (min) min.textContent = updateRunning() ? '最小化' : '稍后再说';
 }
 // 后台更新任务与弹窗解耦：弹窗最小化/关闭后继续下载与替换，重开弹窗可看到实时进度
+function applyResultOf(d, t){
+  var la = d && d.lastApply;
+  if (!la || !t || !t.version || la.to !== t.version) return null;
+  if (Number(la.at) < (t.startedAt || 0)) return null;
+  return la;
+}
+function stopUpdatePoll(){
+  if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+}
+function failUpdateTask(msg){
+  var t = state.updateTask; if (!t) return;
+  t.stage = 'error'; t.error = msg || '未知错误';
+  stopUpdatePoll(); updateBadge(); paintUpdateModal();
+}
 function syncUpdateTask(d){
   if (!d) return;
   state.update = d; updateBadge();
   var t = state.updateTask;
   if (!t || t.stage === 'error' || t.stage === 'done') return;
+  var la = applyResultOf(d, t);
+  if (la && la.ok === true) {
+    t.stage = 'done'; stopUpdatePoll(); updateBadge(); paintUpdateModal(); return;
+  }
+  if (la && la.ok === false && la.error) { failUpdateTask(la.error); return; }
   if (d.phase === 'downloading' && d.progress) {
     t.stage = 'downloading';
     t.percent = Number(d.progress.percent) || 0;
@@ -202,21 +221,29 @@ function syncUpdateTask(d){
   } else if (d.phase === 'applying') {
     t.stage = 'applying'; t.percent = 100;
   } else if (d.phase === 'idle' && t.stage === 'restart' && t.version && d.current === t.version) {
-    t.stage = 'done';
-    if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+    t.stage = 'done'; stopUpdatePoll();
   }
   updateBadge(); paintUpdateModal();
 }
 function startUpdateApply(){
   if (updateRunning()) return;
   var ver = (state.update && (state.update.latest || state.update.targetVersion)) || '';
-  state.updateTask = { stage: 'checking', percent: 0, version: ver, asset: '', done: 0, total: 0, error: '' };
-  if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+  state.updateTask = { stage: 'checking', percent: 0, version: ver, asset: '', done: 0, total: 0, error: '', startedAt: Date.now() };
+  stopUpdatePoll();
   state.updatePoll = setInterval(function(){
+    var t = state.updateTask;
+    if (!t || t.stage === 'error' || t.stage === 'done') { stopUpdatePoll(); return; }
+    if (Date.now() - (t.startedAt || 0) > 120000) {
+      failUpdateTask('更新超时：替换程序未在 2 分钟内完成，请检查 updates/release/apply.log'); return;
+    }
     api('/api/release/status').then(function(d){ syncUpdateTask(d); }).catch(function(){
-      var t = state.updateTask;
-      if (!t || t.stage === 'error' || t.stage === 'done') return;
-      t.stage = 'restart';
+      var cur = state.updateTask;
+      if (!cur || cur.stage === 'error' || cur.stage === 'done') return;
+      if (Date.now() - (cur.startedAt || 0) > 120000) {
+        failUpdateTask('更新超时：服务未能在 2 分钟内重启，请检查 updates/release/apply.log');
+        return;
+      }
+      cur.stage = 'restart';
       paintUpdateModal();
     });
   }, UPDATE_POLL_MS);
@@ -229,15 +256,24 @@ function startUpdateApply(){
         updateBadge(); paintUpdateModal();
         return;
       }
-      t.stage = 'error'; t.error = (r && r.error) || '未知错误';
-      if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
-      updateBadge(); paintUpdateModal();
+      failUpdateTask((r && r.error) || '未知错误');
     })
     .catch(function(e){
       var t = state.updateTask; if (!t) return;
-      t.stage = 'error'; t.error = (e && e.message) || '未知错误';
-      if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
-      updateBadge(); paintUpdateModal();
+      var msg = (e && e.message) || '未知错误';
+      // 宿主通道中断（daemon 已退出或 Broker 回收请求）≠ 更新失败：复核后台状态后再判定
+      if (!/Broker|execution attempt|Failed to fetch|NetworkError|fetch failed|ECONNRESET|socket hang up/i.test(msg)) {
+        failUpdateTask(msg); return;
+      }
+      api('/api/release/status').then(function(d){
+        var cur = state.updateTask; if (!cur || cur.stage === 'error' || cur.stage === 'done') return;
+        if ((d && (d.phase === 'downloading' || d.phase === 'applying' || d.phase === 'checking')) || applyResultOf(d, cur)) {
+          cur.stage = 'applying'; cur.percent = 100;
+          updateBadge(); paintUpdateModal();
+        } else failUpdateTask(msg);
+      }).catch(function(){
+        // 服务已退出进入替换窗口：保持 restart 轮询，交由超时/结果判定
+      });
     });
 }
 

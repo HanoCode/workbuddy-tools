@@ -47,6 +47,8 @@ for name in ('Start', 'Stop', 'Status'):
     (dst / f).write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
 # 根目录静默无窗入口（供双击与安装器快捷方式使用；scripts/ 内同名 VBS 保留）
 (dst / 'Start-WorkBuddy-Tools.vbs').write_bytes((src / 'Start-WorkBuddy-Tools-Hidden.vbs').read_bytes())
+# 由 scripts/assets/app-icon.svg 生成的 Windows 多尺寸图标（SetupIconFile / 快捷方式 / 托盘气泡共用）
+(src / 'assets' / 'app-icon.ico').replace(dst / 'app-icon.ico')
 PY
   else
     for c in start stop status; do
@@ -245,8 +247,9 @@ if [ -n "$ISCC" ] && [ -f "$DIR/scripts/build-win-installer.iss" ]; then
 import sys
 from pathlib import Path
 src, dst, version, stage, out = sys.argv[1:6]
+win_stage = stage.replace('/', '\\')
 text = Path(src).read_text(encoding='utf-8')
-for k, v in (('{{VERSION}}', version), ('{{STAGE}}', stage.replace('/', '\\')), ('{{OUT}}', out.replace('/', '\\'))):
+for k, v in (('{{VERSION}}', version), ('{{STAGE}}', win_stage), ('{{OUT}}', out.replace('/', '\\')), ('{{ICON}}', win_stage + '\\app-icon.ico')):
     text = text.replace(k, v)
 Path(dst).write_bytes(text.replace('\n', '\r\n').encode('utf-8'))
 PY
@@ -258,5 +261,37 @@ PY
     echo "  SHA-256: $SHA"
   else
     echo "（Inno Setup 编译失败，跳过 .exe；便携 zip 仍可用）"
+  fi
+elif command -v makensis >/dev/null 2>&1 && [ -f "$DIR/scripts/build-win-installer.nsi" ]; then
+  # NSIS 3 可在 macOS/Linux 上交叉编译 Windows .exe（无 Wine / Inno Setup 时使用）
+  WIN_STAGE="$STAGE_ROOT/WorkBuddy-Tools-$VERSION-win64"
+  NSI="$STAGE_ROOT/WorkBuddy-Tools-$VERSION-win64-setup.nsi"
+  if command -v cygpath >/dev/null 2>&1; then
+    NSI_STAGE="$(cygpath -w "$WIN_STAGE")"
+    NSI_OUT="$(cygpath -w "$OUT")"
+  else
+    NSI_STAGE="$WIN_STAGE"
+    NSI_OUT="$OUT"
+  fi
+  python3 - "$DIR/scripts/build-win-installer.nsi" "$NSI" "$VERSION" "$NSI_STAGE" "$NSI_OUT" <<'PY'
+import sys
+from pathlib import Path
+src, dst, version, stage, out = sys.argv[1:6]
+sep = '\\' if ':\\' in stage else '/'
+stage = stage.replace('/', sep) if sep == '\\' else stage
+out = out.replace('/', sep) if sep == '\\' else out
+text = Path(src).read_text(encoding='utf-8')
+for k, v in (('{{VERSION}}', version), ('{{STAGE}}/', stage + sep), ('{{OUT}}/', out + sep), ('{{ICON}}', stage + sep + 'app-icon.ico')):
+    text = text.replace(k, v)
+Path(dst).write_bytes(text.encode('utf-8'))
+PY
+  rm -f "$EXE"
+  if makensis "$NSI" >/dev/null; then
+    SHA=$(sha256_file "$EXE")
+    echo "$SHA  ${EXE##*/}" > "$EXE.sha256"
+    echo "✓ $EXE  ($(du -h "$EXE" | awk '{print $1}'))"
+    echo "  SHA-256: $SHA"
+  else
+    echo "（NSIS 编译失败，跳过 .exe；便携 zip 仍可用）"
   fi
 fi

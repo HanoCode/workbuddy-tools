@@ -67,10 +67,12 @@ function pollSwitch(taskId, onProgress) {
             if (Date.now() - t0 > 1200000) return reject(new Error('切换超时（超过 10 分钟）'));
             return setTimeout(tick, 700);
           }
-          if (p.status === 'error') return reject(new Error(p.error || '切换失败'));
+          if (p.status === 'error') { var e = new Error(p.error || '切换失败'); e.phase = p.phase; return reject(e); }
           resolve(p.result || p);
         })
         .catch(function(e){
+          // daemon 明确返回的业务错误（如任务已过期）不是网络瞬断，立即结束轮询，避免空转 25 次后误报「无法连接本地服务」
+          if (e && e.body) return reject(e);
           // 页面导航 / 客户端重启 / daemon 自愈期间 fetch 可能瞬断，继续轮询
           fails++;
           if (fails >= 25 || Date.now() - t0 > 1200000) return reject(new Error('无法连接本地服务：' + e.message));
@@ -258,16 +260,21 @@ function runSwitch(id, opts, m) {
           refresh();
           return;
         }
-        mark(0,'done',okc);
         var box = m.querySelector('.bb'); var first = box.querySelector('.hint');
         var err = document.createElement('div'); err.className = 'hint'; err.style.color = e.busy ? 'var(--wo-t)' : 'var(--wr-t)';
-        var st1 = m.querySelectorAll('.step')[1];
+        var all = m.querySelectorAll('.step');
         if (e.busy) {
           // 上一轮切换仍在进行（身份校验/重启客户端可能耗时 1 分钟），不是失败
-          if (st1) { st1.className = 'step doing'; st1.querySelector('.sic').innerHTML = spin; }
+          if (all[1]) { all[1].className = 'step doing'; all[1].querySelector('.sic').innerHTML = spin; }
           err.textContent = '已有切换正在进行（' + e.message + '），请等待其完成后再试';
         } else {
-          if (st1) { st1.className = 'step'; st1.querySelector('.sic').innerHTML = ICONS.x; st1.querySelector('.sic').style.color = 'var(--wr-t)'; }
+          // 按 daemon 任务 phase 标记真实中断点：started→步骤1、written→步骤3、keep/mem 完成→步骤4
+          var phase = e.phase || (e.body ? 'started' : '');
+          var doneCount = phase === 'written' ? 2 : (phase === 'keep-done' || phase === 'mem-done') ? 3 : 0;
+          for (var i = 0; i < all.length; i++) {
+            if (i < doneCount) { all[i].className = 'step done'; all[i].querySelector('.sic').innerHTML = okc; }
+            else if (i === doneCount) { all[i].className = 'step'; all[i].querySelector('.sic').innerHTML = ICONS.x; all[i].querySelector('.sic').style.color = 'var(--wr-t)'; }
+          }
           err.textContent = '切换失败：' + e.message;
         }
         box.insertBefore(err, first);

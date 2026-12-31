@@ -60,9 +60,13 @@ function winLightRunning(bin) {
     const out = require('node:child_process').execFileSync('tasklist',
       ['/FI', `IMAGENAME eq ${name}`, '/NH', '/FO', 'CSV'],
       { encoding: 'utf8', timeout: 5000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+    const text = String(out || '');
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    return new RegExp(`"${escaped}"\\s*,\\s*"\\d+"`, 'i').test(String(out || ''));
-  } catch (_) { return false; }
+    if (new RegExp(`"${escaped}"\\s*,\\s*"\\d+"`, 'i').test(text)) return true;
+    // 仅明确无匹配时才判未运行；输出格式异常时保守返回 true，交由 CIM 精确判定
+    if (/INFO:|信息:|No tasks|没有运行/i.test(text) || !text.trim()) return false;
+    return true;
+  } catch (_) { return true; }
 }
 
 // Linux：按 /proc/<pid>/cmdline 的 argv0 精确匹配（realpath 比对），
@@ -147,6 +151,8 @@ async function quitClient(appBin) {
     await run('pkill', ['-9', '-f', pattern]);
     for (let i = 0; i < 10; i++) { await sleep(500); if (!running(bin)) return true; }
   } else if (IS_WIN) {
+    // 冷启动（客户端未运行）时跳过 PowerShell CIM 全量查询，直接返回
+    if (!winLightRunning(bin)) return true;
     const pids = await winProcesses(bin);
     for (const pid of pids) {
       // 先优雅请求关闭主窗口（让 Electron 落盘会话/登录态），超时才强杀；

@@ -119,6 +119,31 @@ test('签到：补齐浏览器请求头，code 0 不因回读延迟误判失败'
   }
 });
 
+test('切换事务：switchImpl 接收 opts，openSessionId 从 switchStart 透传到会话同步', () => {
+  const src = fs.readFileSync(path.join(__dirname, '..', 'daemon', 'switch-flow.js'), 'utf8');
+  assert.match(src, /async function switchImpl\(id, taskId = null, opts = \{\}\)/, 'switchImpl 必须声明 opts 形参');
+  assert.match(src, /switchImpl\(id, taskId, opts\)/, 'switchAccountFlow 必须传入第三参');
+  assert.match(src, /switchAccountFlow\(id, taskId, \{ openSessionId: switchTask\.openSessionId \}\)/, 'switchStart 必须传 openSessionId');
+  assert.match(src, /let openSessionId = String\(\(opts && opts\.openSessionId\)/, 'switchImpl 必须读 opts.openSessionId');
+  const panel = require('./sources.js').readPanel();
+  assert.match(panel, /if \(e && e\.body\) return reject\(e\)/, '业务错误不得被当成网络瞬断重试');
+});
+
+test('切换链路：自动切号带上当前会话 ID、失败步骤按 phase 标记、宽限期复核不重启', () => {
+  const read = (...p) => fs.readFileSync(path.join(__dirname, '..', ...p), 'utf8');
+  const cdp = read('daemon', 'channels', 'cdp.js');
+  assert.match(cdp, /async currentConversationId\(\)/, 'CDP 需提供当前会话 ID 读取');
+  const handlers = read('daemon', 'handlers.js');
+  assert.match(handlers, /switchAccountFlow\(id, null, \{ openSessionId \}\)/, '自动切号须透传 openSessionId');
+  const flow = read('daemon', 'switch-flow.js');
+  assert.match(flow, /status: 'error', error: t\.error, phase: t\.phase/, '轮询错误须带 phase');
+  const panel = require('./sources.js').readPanel();
+  assert.match(panel, /e\.phase = p\.phase/, '面板须接收 phase');
+  assert.match(panel, /phase === 'written' \? 2/, '失败步骤须按 phase 定位');
+  const boot = read('daemon', 'boot-client.js');
+  assert.match(boot, /function lightClientRunning\(/, '宽限期须做轻量存在性复核');
+});
+
 test('签到：401 时强制刷新令牌并重试一次', async () => {
   const uid = 'checkin-uid-2';
   const origFetch = globalThis.fetch;

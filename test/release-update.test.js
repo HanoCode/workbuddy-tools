@@ -110,6 +110,27 @@ test('release-updater: Release 说明包含更新内容（来自上个 tag 后�
   assert.ok(sh.indexOf('### 更新内容') < sh.indexOf('### 下载安装'));
 });
 
+test('面板：不再提供打开完整控制台入口', () => {
+  const panel = require('./sources.js').readPanel();
+  const routes = fs.readFileSync(path.join(repo, 'daemon', 'core-routes.js'), 'utf8');
+  const handlers = fs.readFileSync(path.join(repo, 'daemon', 'handlers.js'), 'utf8');
+  assert.ok(!panel.includes('wd-open-console') && !panel.includes('打开完整控制台'), '面板图标已移除');
+  assert.ok(!routes.includes('/api/open-console') && !handlers.includes('openConsole()'), '后端入口已移除');
+});
+
+test('release-updater: 更新失败可见（pending 记录 / Windows VBS 落结果 / 面板读 lastApply 与超时）', () => {
+  const upd = fs.readFileSync(path.join(repo, 'daemon', 'release-updater.js'), 'utf8');
+  const vbs = fs.readFileSync(path.join(repo, 'scripts', 'apply-update.vbs'), 'utf8');
+  const panel = require('./sources.js').readPanel();
+  assert.ok(upd.includes("status: 'running'"), 'apply 启动前写 pending 记录');
+  assert.ok(upd.includes('applyError'), 'status 暴露 applyError');
+  assert.ok(vbs.includes('WScript.Shell') && vbs.includes('True'), 'VBS 同步等待 PowerShell');
+  assert.ok(vbs.includes('CreateTextFile(resultFile'), 'VBS 非零退出时写 last-apply.json');
+  assert.ok(panel.includes('applyResultOf') && panel.includes('lastApply'), '面板消费 lastApply 判定成功/失败');
+  assert.ok(panel.includes('120000') && panel.includes('apply.log'), '轮询超时给出明确日志位置');
+  assert.ok(panel.includes('Broker|execution attempt'), '通道中断不直接误报更新失败');
+});
+
 test('release-updater: 三平台更新脚本存在且关键步骤齐全', () => {
   const sh = fs.readFileSync(path.join(repo, 'scripts', 'apply-update.sh'), 'utf8');
   const ps1 = fs.readFileSync(path.join(repo, 'scripts', 'apply-update.ps1'), 'utf8');

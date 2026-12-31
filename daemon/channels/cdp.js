@@ -232,6 +232,24 @@ class CdpChannel {
     return null;
   }
 
+  // 读取渲染层当前会话 ID（与面板 wdCurrentConvId 同口径）：自动切号路径没有面板入参，
+  // 由此补上 openSessionId，让会话血缘同步的「当前会话优先/退避重试」对自动切号同样生效。
+  async currentConversationId() {
+    if (!this.connected) return '';
+    const expr = `(function(){try{
+      var c=window.wb&&window.wb.conversations;
+      if(c&&c.currentId)return String(c.currentId);
+      var r=document.querySelector('.cr-document[data-root-id]');
+      if(r&&r.getAttribute('data-root-id'))return String(r.getAttribute('data-root-id'));
+      var s=document.querySelector('[data-conversation-id].active,[data-conversation-id][aria-selected="true"],[data-conversation-id][class*="active"]');
+      if(s)return String(s.getAttribute('data-conversation-id')||s.getAttribute('data-id')||'');
+    }catch(e){}return '';})()`;
+    try {
+      const r = await this.sendActive('Runtime.evaluate', { expression: expr, returnByValue: true });
+      return String((r && r.result && r.result.value) || '').slice(0, 200);
+    } catch (_) { return ''; }
+  }
+
   // 校验 webapp 实际使用的账号身份：捕获 Authorization JWT 的 uid。返回 true = 与期望 uid 一致。
   // opts.trigger：先挂监听再触发加载（导航路径必须如此——accountSnapshot 参数会被 SPA 在启动后剥掉，
   // 二次 reload 会丢失快照退回旧身份，导致「导航→校验必失败→再多一次重启」）。

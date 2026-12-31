@@ -79,7 +79,7 @@ function createServer({ port, token, handlers }) {
           const raw = await readBody(req, 64 * 1024).catch(() => '');
           if (raw) { try { params = JSON.parse(raw) || {}; } catch (_) { params = {}; } }
         }
-        const r = (ext[3] ? await fn(params[ext[3]]) : await fn(params));
+        const r = (ext[3] ? await fn(params[ext[3]], res) : await fn(params, res));
         const code = r && r.ok === false ? 400 : 200;
         return json(code, r && typeof r === 'object' ? r : { ok: !!r, result: r });
       }

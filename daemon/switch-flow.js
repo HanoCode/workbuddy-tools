@@ -70,14 +70,15 @@ function switchPoll(p) {
   const t = switchTask;
   if (!t) return { ok: false, error: '无切换任务' };
   if (taskId && t.taskId !== String(taskId)) return { ok: false, error: '切换任务不存在或已过期' };
-  if (t.status === 'done') return { ok: true, status: 'done', result: t.result };
-  if (t.status === 'error') return { ok: true, status: 'error', error: t.error };
-  const running = { ok: true, status: 'running', taskId: t.taskId };
+  // phase 透传：面板据此把失败标记到真实中断的步骤，而不是无条件把「备份当前账号」打勾
+  if (t.status === 'done') return { ok: true, status: 'done', result: t.result, phase: t.phase };
+  if (t.status === 'error') return { ok: true, status: 'error', error: t.error, phase: t.phase };
+  const running = { ok: true, status: 'running', taskId: t.taskId, phase: t.phase };
   if (t.progress) running.progress = t.progress;
   return running;
 }
 
-async function switchImpl(id, taskId = null) {
+async function switchImpl(id, taskId = null, opts = {}) {
   const before = pool.readCurrent();
   // 任务归属守卫：phase/进度只写入属于本流程的任务（防恢复任务与自动切号交叉覆写）
   const taskMine = !!(taskId && switchTask && switchTask.taskId === taskId);

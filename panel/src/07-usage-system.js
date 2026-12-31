@@ -169,7 +169,7 @@ function renderSystem(){
       sysRow('回收站', '账号删除与配置备份可恢复', { text: '查看', cls: 't-ok' }, '回收站') +
       sysRow('配置包', '仅设置与偏好（不含凭据/密钥）', { text: '导出/导入', cls: 't-ok' }, '配置包') +
     '</div>' +
-    '<div class="hint" style="margin-top:11px">维护类操作会先执行预览或二次确认；更多明细见控制台（「打开状态页」）。</div>';
+    '<div class="hint" style="margin-top:11px">维护类操作会先执行预览或二次确认。</div>';
   var rf = bodyEl.querySelector('#wd-sys-refresh');
   if (rf) rf.addEventListener('click', function(){ state.system = null; renderSystem(); });
   bodyEl.querySelectorAll('[data-sys]').forEach(function(b){

@@ -128,9 +128,11 @@ const handlers = createHandlers({
   exitForUpdate: () => {
     try { sleep.shutdown(); } catch (_) {}
     try { cdp.stop(); } catch (_) {}
-    try { if (server) server.close(); } catch (_) {}
     try { releaseInstanceLock(); } catch (_) {}
-    process.exit(0);
+    let done = false;
+    const finish = () => { if (done) return; done = true; process.exit(0); };
+    try { if (server) server.close(finish); else finish(); } catch (_) { finish(); }
+    setTimeout(finish, 2000).unref();
   },
 });
 server = createServer({ port: PORT, token: TOKEN, handlers });

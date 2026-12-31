@@ -1,5 +1,5 @@
 ; WorkBuddy Tools Windows installer (Inno Setup 6, ASCII only)
-; Placeholders replaced by sbin/pack.sh: {{VERSION}} {{STAGE}} {{OUT}}
+; Placeholders replaced by sbin/pack.sh: {{VERSION}} {{STAGE}} {{OUT}} {{ICON}}
 #define MyAppName "WorkBuddy Tools"
 #define MyAppVersion "{{VERSION}}"
 #define MyAppPublisher "HanoCode"
@@ -16,10 +16,11 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir={{OUT}}
 OutputBaseFilename=WorkBuddy-Tools-{{VERSION}}-win64-setup
+SetupIconFile={{ICON}}
 Compression=lzma2
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\Start-WorkBuddy-Tools.cmd
+UninstallDisplayIcon={app}\app-icon.ico
 
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"
@@ -28,9 +29,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{{STAGE}}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{group}\WorkBuddy Tools"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Start-WorkBuddy-Tools.vbs"""; Comment: "Start daemon and inject panel"
-Name: "{group}\Uninstall WorkBuddy Tools"; Filename: "{uninstallexe}"
-Name: "{userdesktop}\WorkBuddy Tools"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Start-WorkBuddy-Tools.vbs"""; Tasks: desktopicon
+Name: "{group}\WorkBuddy Tools"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Start-WorkBuddy-Tools.vbs"""; IconFilename: "{app}\app-icon.ico"; Comment: "Start daemon and inject panel"
+Name: "{group}\Uninstall WorkBuddy Tools"; Filename: "{uninstallexe}"; IconFilename: "{app}\app-icon.ico"
+Name: "{userdesktop}\WorkBuddy Tools"; Filename: "{sys}\wscript.exe"; Parameters: """{app}\Start-WorkBuddy-Tools.vbs"""; IconFilename: "{app}\app-icon.ico"; Tasks: desktopicon
 
 [Run]
 Filename: "{sys}\wscript.exe"; Parameters: """{app}\Start-WorkBuddy-Tools.vbs"""; Flags: nowait postinstall skipifsilent

@@ -109,7 +109,12 @@ const handlers = {
     return { current, accounts, suggestion };
   },
   async backup() { return pool.backupCurrent('api'); },
-  switch(id) { return switchAccountFlow(id); },
+  async switch(id) {
+    // 自动切号（调度器）也带上当前会话 ID：与面板切换共用会话优先/退避重试语义
+    let openSessionId = '';
+    try { openSessionId = await cdp.currentConversationId(); } catch (_) {}
+    return switchAccountFlow(id, null, { openSessionId });
+  },
   switchStart,
   switchPoll,
   switchRunning() { return switchFlow.switchRunning(); }, // 覆盖自动切号与恢复流程（watchdog 切号宽限窗依赖）
@@ -503,12 +508,14 @@ const handlers = {
   // ---- GitHub Releases 在线更新（整包 .app / dmg / zip）----
   releaseStatus() { return releaseUpdater.status(); },
   async releaseCheck() { return releaseUpdater.check({ force: true }); },
-  async releaseApply() {
+  async releaseApply(patch, res) {
     const r = await releaseUpdater.apply();
     if (r && r.ok && r.applying) {
-      // 先把响应写回面板，再退出让外部脚本等停、备份、替换并启动新版本
+      // 响应完整写出后再退出，避免宿主 Broker 因连接中断报「execution attempt 不存在或已关闭」
       log('updater', `开始应用 v${r.version}（${r.asset}），daemon 即将退出以执行替换`);
-      setTimeout(() => { exitForUpdate(); }, 1500);
+      const schedule = () => setTimeout(() => { exitForUpdate(); }, 2500);
+      if (res && typeof res.once === 'function') res.once('finish', schedule);
+      else schedule();
     }
     return r;
   },
@@ -538,11 +545,6 @@ const handlers = {
     openExternal(u);
     return { ok: true };
   },
-  openConsole() {
-    // 用系统默认浏览器打开状态页（不在客户端内开窗）
-    openExternal(`http://127.0.0.1:${PORT}/console`);
-  },
-
   // ---- 自检与待办概览 ----
   doctorRun(patch) { return doctor.run({ network: !!(patch && patch.network === true), cdp }); },
   async doctorExport(patch) { return doctor.exportBundle({ network: !!(patch && patch.network === true), cdp }); },

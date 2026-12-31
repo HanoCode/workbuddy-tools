@@ -70,7 +70,6 @@ root.innerHTML = '<style>' + CSS + '</style>' +
       '<span class="hbtn"><span class="pstat" id="wd-stat"><i></i><span id="wd-stat-t">连接中…</span></span>' +
       '<button class="ibtn" id="wd-update" data-tip="检查更新"><span class="uic">' + ICONS.update + '<span class="ndot" id="wd-update-dot"></span></span><span class="utxt" id="wd-update-txt"></span></button>' +
       '<button class="ibtn" id="wd-refresh" data-tip="刷新额度与积分">' + ICONS.refresh + '</button>' +
-      '<button class="ibtn" id="wd-open-console" data-tip="打开完整控制台">' + ICONS.ext + '</button>' +
       '<button class="ibtn" id="wd-close" data-tip="收起">' + ICONS.x + '</button></span></div>' +
     '<div class="ptabs" id="wd-tabs"></div>' +
     '<div class="pb" id="wd-body"></div>' +
@@ -94,7 +93,6 @@ fab.addEventListener('click', function(){ setPanel(!state.open); });
 root.querySelector('#wd-close').addEventListener('click', function(){ setPanel(false); });
 root.querySelector('#wd-refresh').addEventListener('click', function(){ forceRefresh({ manual:true }); });
 root.querySelector('#wd-update').addEventListener('click', onUpdateClick);
-root.querySelector('#wd-open-console').addEventListener('click', function(){ api('/api/open-console', {method:'POST'}).catch(function(){}); });
 root.querySelector('#wd-inst').addEventListener('click', function(){ toggleInstMenu(); });
 loadFamily().then(updateInstChip).catch(function(){}); // 头部实例胶囊初始化
 root.querySelector('#wd-add-foot').addEventListener('click', function(){ oauthFlow(); });

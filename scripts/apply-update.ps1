@@ -40,6 +40,7 @@ function Safe-Target($p) {
 }
 function Start-New {
   $cmd = Join-Path $Target 'Start-WorkBuddy-Tools.cmd'
+  if (-not (Test-Path $cmd)) { $cmd = Join-Path $Target 'scripts\Start-WorkBuddy-Tools.cmd' }
   if (-not (Test-Path $cmd)) { return }
   $env:WD_DATA_DIR = $Data
   $env:WBSWITCH_PORT = "$Port"

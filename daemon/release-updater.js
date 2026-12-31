@@ -241,7 +241,7 @@ function spawnApply(asset, ctx) {
   const port = Number(process.env.WBSWITCH_PORT || 47832);
   if (process.platform === 'win32') {
     const { ps1, vbs } = prepareScripts();
-    const args = ['//B', '//Nologo', vbs, ps1, '-Archive', ctx.archive, '-Target', ctx.target, '-Version', ctx.version, '-From', ctx.from, '-Data', DATA_DIR, '-Port', String(port), '-Node', process.execPath];
+    const args = ['//B', '//Nologo', vbs, LAST_APPLY, ctx.from, ctx.version, ps1, '-Archive', ctx.archive, '-Target', ctx.target, '-Version', ctx.version, '-From', ctx.from, '-Data', DATA_DIR, '-Port', String(port), '-Node', process.execPath];
     const child = spawn('wscript.exe', args, { detached: true, stdio: 'ignore', windowsHide: true });
     child.unref();
     return child.pid;
@@ -283,6 +283,11 @@ async function apply() {
     }
     phase.progress.percent = 100;
     phase.name = 'applying';
+    // 先落一条 running 结果：外部脚本（尤其 Windows VBS→PowerShell）若启动失败，面板可据此判定而非无限「正在重启」
+    try {
+      fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+      atomicWrite(LAST_APPLY, JSON.stringify({ ok: false, status: 'running', from: chk.current, to: chk.latest, at: Date.now(), error: '' }, null, 2), 0o600);
+    } catch (_) {}
     const kind = asset.name.endsWith('.dmg') ? 'dmg' : 'zip';
     const pid = spawnApply(asset, { archive: dest, kind, form: t.form, target: t.path, version: chk.latest, from: chk.current });
     log('updater', `已下载并校验 v${chk.latest}（${asset.name}），启动更新脚本 pid=${pid}`);
@@ -299,6 +304,8 @@ function status() {
   const st = readJson(STATE_FILE, {}) || {};
   const t = targetInfo();
   const dev = t.form === 'dir' && isDevRepo();
+  const lastApply = readJson(LAST_APPLY, null);
+  const applyError = lastApply && lastApply.ok === false && lastApply.error && lastApply.status !== 'running' ? String(lastApply.error) : '';
   return {
     ok: true, current: currentVersion(), platform: process.platform, form: t.form,
     canApply: !dev, applyBlock: dev ? '当前在开发仓库目录（含 .git），不支持自更新；请安装发布包后使用。' : '',
@@ -306,7 +313,7 @@ function status() {
     notes: String(st.notes || '').slice(0, 4000), publishedAt: st.publishedAt || null,
     checkedAt: Number(st.checkedAt) || 0, checkError: st.error || '',
     phase: phase.name, targetVersion: phase.latest || null, progress: phase.progress || null, error: phase.error || '',
-    lastApply: readJson(LAST_APPLY, null),
+    lastApply, applyError,
   };
 }
 

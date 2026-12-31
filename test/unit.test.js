@@ -470,6 +470,7 @@ test('boot-client: bootEnsureClient 编排（全分支，依赖注入）', async
     probe: async () => false,
     inspect: async () => ({ running: false, hasCdpArg: false }),
     restart: countRestart,
+    client: { winLightRunning: () => false }, // 桩环境无 tasklist，显式声明客户端未运行
   });
   assert.strictEqual(r.action, 'launched');
   assert.strictEqual(restarts, 3);

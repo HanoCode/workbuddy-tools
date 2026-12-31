@@ -25,6 +25,17 @@ function decideBootAction({ cdpUp, running, hasCdpArg, inspectFailed }) {
   return hasCdpArg ? 'waiting' : 'relaunch';
 }
 
+// 宽限期内的轻量存在性复核：复用首轮状态前，确认客户端没有在这 1s 内刚被启动。
+// Windows 用 tasklist（不经 CIM 全量扫描），macOS/Linux 用已有 PID 探测；无法判定时保持首轮状态。
+function lightClientRunning(bin, client, platform) {
+  try {
+    if (platform === 'win32' && client && typeof client.winLightRunning === 'function') return !!client.winLightRunning(bin);
+    if (platform === 'darwin' && client && typeof client.macAppPids === 'function') return client.macAppPids(bin).length > 0;
+    if (platform === 'linux' && client && typeof client.linuxPids === 'function') return client.linuxPids(bin).length > 0;
+  } catch (_) {}
+  return false;
+}
+
 // 探测调试端口是否就绪（/json/version 可达即视为 CDP 模式）
 async function probeCdpPort(port) {
   try {
@@ -50,10 +61,16 @@ function execProbe(cmd, args, timeout) {
 
 function inspectClientProcess(bin, clientModule) {
   if (IS_WIN) {
+    // 冷启动客户端未运行时，tasklist 轻量探测即可排除，省去一次 PowerShell CIM 全量扫描（2-6s）
+    if (clientModule && clientModule.winLightRunning && !clientModule.winLightRunning(bin)) {
+      return Promise.resolve({ running: false, hasCdpArg: false });
+    }
     return execProbe('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
       `Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${String(bin).replace(/'/g, "''")}' } | Select-Object -ExpandProperty CommandLine`], 8000)
       .then(({ ok, out }) => {
-        if (!ok) return { running: false, hasCdpArg: false };
+        // CIM 查询失败（超时/系统策略拒绝）≠ 客户端未运行：与 macOS/Linux 同口径标 inspectFailed，
+        // 保守等待而非误判未运行后重启客户端
+        if (!ok) return { running: true, hasCdpArg: false, inspectFailed: true };
         const lines = out.split('\n').filter((l) => l.trim());
         return { running: lines.length > 0, hasCdpArg: lines.some((l) => /--remote-debugging-port(?:=|\s+)\d+/.test(l)) };
       });
@@ -133,8 +150,13 @@ async function bootEnsureClient(opts = {}) {
     // 3) 宽限一轮：进程可能带 WORKBUDDY_REMOTE_DEBUGGING_PORT 环境变量启动（ps 看不到 env）
     await o.sleep(o.graceMs);
     if (await up()) return { action: 'cdp-ready' };
-    // 4) 决策执行（决策前取最新进程状态）
-    const st = await o.inspect(bin, client);
+    // 4) 决策执行：复用首轮进程状态（宽限期间未做状态变更，避免 Windows 再跑一次 CIM 全量扫描）
+    // 但客户端可能在宽限期内刚启动：轻量复核一次，命中则等待 CDP 而非把冷启动实例重启掉
+    if (!first.running && lightClientRunning(bin, client, o.platform)) {
+      o.log('宽限期内客户端已启动，交由面板通道继续轮询，不重启');
+      return { action: 'waiting' };
+    }
+    const st = first;
     const action = decideBootAction({ cdpUp: false, running: st.running, hasCdpArg: st.hasCdpArg, inspectFailed: st.inspectFailed });
     if (action === 'waiting') {
       o.log('客户端进程带调试参数但 CDP 未就绪，交由面板通道继续轮询');
