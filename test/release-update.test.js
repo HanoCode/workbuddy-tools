@@ -16,6 +16,16 @@ test('release-updater: cmpSemver 比较正式版与预发布', () => {
   assert.strictEqual(ru.cmpSemver('v0.5.0', '0.5.0'), 0, '忽略 v 前缀');
 });
 
+test('release-updater: releaseAvailable 按当前版本判定（同版本不算更新）', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(repo, 'package.json'), 'utf8'));
+  assert.strictEqual(ru.releaseAvailable(pkg.version), false, 'latest 等于当前版本时不得提示有更新');
+  assert.strictEqual(ru.releaseAvailable(null), false);
+  assert.strictEqual(ru.releaseAvailable('999.0.0'), true);
+  const src = fs.readFileSync(path.join(repo, 'daemon', 'release-updater.js'), 'utf8');
+  assert.ok(!/available:\s*prev\.available === true/.test(src), '缓存分支不得直接沿用旧 available');
+  assert.ok(!/available:\s*st\.available === true/.test(src), 'status 不得直接沿用旧 available');
+});
+
 test('release-updater: normalizeRelease 解析 tag/notes/assets 并过滤非 https 资产', () => {
   const rel = ru.normalizeRelease({
     tag_name: 'v0.5.1', body: 'fix notes', published_at: '2026-12-29T00:00:00Z',
@@ -81,9 +91,22 @@ test('release-updater: server/daemon/panel 接线与更新入口', () => {
   for (const s of ['releaseUpdater.start()', 'releaseUpdater.apply()', 'releaseUpdater.check({ force: true })', 'releaseUpdater.status()']) {
     assert.ok(daemon.includes(s), 'daemon 缺少: ' + s);
   }
-  for (const s of ['id="wd-update"', 'ICONS.update', 'onUpdateClick', 'has-upd', 'loadUpdateState', '/api/release/status', '/api/release/check', '/api/release/apply', 'openUpdateModal', 'startUpdateApply', '立即更新', 'wd-update-dot', 'id="wd-about-update"', 'aboutUpd', 'esc(st.version || ru.current || VERSION)']) {
+  for (const s of ['id="wd-update"', 'ICONS.update', 'onUpdateClick', 'has-upd', 'loadUpdateState', '/api/release/status', '/api/release/check', '/api/release/apply', 'openUpdateModal', 'startUpdateApply', '立即更新', 'wd-update-dot', 'id="wd-about-update"', 'aboutUpd', 'esc(st.version || ru.current || VERSION)',
+    'renderNotes(notes)', 'notifyUpdate(d)', 'updatePollTimer', 'visibilitychange', 'wd-fab',
+    'id="wd-ver"', '最小化', 'startUpdateApply()', 'syncUpdateTask', 'updateRunning()', 'wd-update-txt', '有更新 v']) {
     assert.ok(panel.includes(s), 'panel 缺少: ' + s);
   }
+  // 更新说明由 Markdown 渲染（不能把 ## 标题和表格原样当纯文本塞进弹窗）
+  assert.ok(!panel.includes("'<div class=\"upd-notes\">' + esc(notes)"), '更新说明不得纯文本直出');
+});
+
+test('release-updater: Release 说明包含更新内容（来自上个 tag 后的提交）', () => {
+  const sh = fs.readFileSync(path.join(repo, 'sbin', 'release.sh'), 'utf8');
+  for (const s of ['### 更新内容', '### 下载安装', 'describe --tags --abbrev=0', 'git -C "$DIR" log']) {
+    assert.ok(sh.includes(s), 'release.sh 缺少: ' + s);
+  }
+  // 更新内容段落必须排在下载表之前（弹窗先显示改了什么）
+  assert.ok(sh.indexOf('### 更新内容') < sh.indexOf('### 下载安装'));
 });
 
 test('release-updater: 三平台更新脚本存在且关键步骤齐全', () => {

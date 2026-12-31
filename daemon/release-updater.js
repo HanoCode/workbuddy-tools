@@ -1,6 +1,6 @@
 'use strict';
 // release-updater.js —— GitHub Releases 在线更新（整包：macOS .app/dmg、Windows/Linux zip）。
-// 检测：GET /repos/<slug>/releases/latest（直连失败时经白名单加速源），30 分钟缓存，daemon 定时 6 小时复查。
+// 检测：GET /repos/<slug>/releases/latest（直连失败时经白名单加速源），30 分钟缓存，daemon 定时 30 分钟复查。
 // 应用：下载当前平台资产 → SHA-256 校验（同名 .sha256 伴生资产 → asset.digest，缺失即拒绝）→
 //       把 scripts/apply-update.{sh,ps1,vbs} 复制到 <DATA_DIR>/updates/release/run/ 并 detached 启动 →
 //       daemon 退出；外部脚本负责等停、备份、替换、重启与失败回滚。
@@ -19,7 +19,7 @@ const LAST_APPLY = path.join(DIR, 'last-apply.json');
 const RUN_DIR = path.join(DIR, 'run');
 const DL_DIR = path.join(DIR, 'download');
 const CHECK_TTL_MS = 30 * 60 * 1000;
-const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const MAX_ASSET_BYTES = 200 * 1024 * 1024;
 const DEFAULT_REPO = 'HanoCode/workbuddy-tools';
 const DEFAULT_MIRRORS = ['https://gh-proxy.com'];
@@ -122,13 +122,18 @@ async function fetchJson(url, timeoutMs) {
   return r.json();
 }
 
+function releaseAvailable(latest) {
+  return !!latest && cmpSemver(latest, currentVersion()) > 0;
+}
 async function check(opts) {
   const force = !!(opts && opts.force);
   const prev = readJson(STATE_FILE, {}) || {};
   if (!force && prev.checkedAt && Date.now() - Number(prev.checkedAt) < CHECK_TTL_MS) {
+    const cur = currentVersion();
     return {
-      ok: true, current: currentVersion(), latest: prev.latest || null,
-      available: prev.available === true, notes: prev.notes || '', publishedAt: prev.publishedAt || null,
+      ok: true, current: cur, latest: prev.latest || null,
+      // 缓存里记录的 available 可能来自升级前的旧版本：按当前实际版本重新判定，避免同版本仍提示有更新
+      available: releaseAvailable(prev.latest), notes: prev.notes || '', publishedAt: prev.publishedAt || null,
       checkedAt: prev.checkedAt, assets: prev.assets || [], cached: true,
     };
   }
@@ -141,7 +146,7 @@ async function check(opts) {
       const j = await fetchJson(url, 12000);
       const rel = normalizeRelease(j);
       const cur = currentVersion();
-      const available = cmpSemver(rel.version, cur) > 0;
+      const available = releaseAvailable(rel.version);
       const next = {
         latest: rel.version, available, notes: rel.notes, publishedAt: rel.publishedAt,
         assets: rel.assets, checkedAt: Date.now(), error: '',
@@ -153,7 +158,7 @@ async function check(opts) {
   try {
     atomicWrite(STATE_FILE, JSON.stringify({ ...prev, error: lastErr, errorAt: Date.now(), checkedAt: prev.checkedAt || 0 }, null, 2), 0o600);
   } catch (_) {}
-  return { ok: false, error: '检查更新失败：' + lastErr, current: currentVersion(), latest: prev.latest || null, available: prev.available === true, checkedAt: prev.checkedAt || 0 };
+  return { ok: false, error: '检查更新失败：' + lastErr, current: currentVersion(), latest: prev.latest || null, available: releaseAvailable(prev.latest), checkedAt: prev.checkedAt || 0 };
 }
 
 async function expectedSha(asset, assets) {
@@ -297,8 +302,8 @@ function status() {
   return {
     ok: true, current: currentVersion(), platform: process.platform, form: t.form,
     canApply: !dev, applyBlock: dev ? '当前在开发仓库目录（含 .git），不支持自更新；请安装发布包后使用。' : '',
-    latest: st.latest || null, available: st.available === true,
-    notes: String(st.notes || '').slice(0, 2000), publishedAt: st.publishedAt || null,
+    latest: st.latest || null, available: releaseAvailable(st.latest),
+    notes: String(st.notes || '').slice(0, 4000), publishedAt: st.publishedAt || null,
     checkedAt: Number(st.checkedAt) || 0, checkError: st.error || '',
     phase: phase.name, targetVersion: phase.latest || null, progress: phase.progress || null, error: phase.error || '',
     lastApply: readJson(LAST_APPLY, null),
@@ -320,6 +325,6 @@ function stop() {
 }
 
 module.exports = {
-  start, stop, status, check, apply, currentVersion,
+  start, stop, status, check, apply, currentVersion, releaseAvailable,
   cmpSemver, normalizeRelease, pickAsset, sha256FromText, digestToSha, withMirror, targetInfo, isDevRepo,
 };

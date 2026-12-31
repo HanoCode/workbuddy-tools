@@ -1,7 +1,7 @@
 # WorkBuddy Tools
 
 > 把号池管理从「反复点、手动记」变成「一个面板、一套本地服务」。
-> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.4 | macOS / Windows / Linux | AGPL-3.0
+> **账号池 · 会话保留 · 自动签到 · 限免额度 · 外部模型** | v0.5.5 | macOS / Windows / Linux | AGPL-3.0
 
 [English](./README.en.md) · [LICENSE](./LICENSE) · [完整控制台](http://127.0.0.1:47832/console)
 

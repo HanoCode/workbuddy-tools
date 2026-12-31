@@ -50,6 +50,8 @@ var CSS = [
 'display:flex;align-items:center;justify-content:center;box-shadow:inset 0 2px 0 rgba(255,255,255,.5),0 8px 16px rgba(0,0,0,.30);transition:transform .18s ease}',
 '#wd-root[data-theme=dark] .fab{box-shadow:inset 0 2px 0 rgba(255,255,255,.32),0 8px 16px rgba(0,0,0,.55),0 0 0 1.5px rgba(255,255,255,.26)}',
 '#wd-root .fab:hover{transform:translateY(-1px) scale(1.05)}',
+'#wd-root .fab .ndot{position:absolute;top:-4px;right:-4px;width:11px;height:11px;border-radius:50%;background:var(--wda);box-shadow:0 0 0 2px rgba(255,255,255,.92);display:none;pointer-events:none}',
+'#wd-root .fab.has-upd .ndot{display:block}',
 '#wd-root .fab:active{transform:translateY(0) scale(.98)}',
 // 新 logo（2026-12-28）：「双卡叠切」——前卡带眨眼双目（吉祥物延续），后卡 ghost 表达号池/多账号切换
 '#wd-root .fab svg{width:34px;height:26px;display:block}',
@@ -67,6 +69,7 @@ var CSS = [
 '#wd-root[data-theme=dark] .bmark{box-shadow:inset 0 1px 0 rgba(255,255,255,.28),0 0 0 1.5px rgba(255,255,255,.22)}',
 '#wd-root .bmark svg{width:16px;height:13px;display:block}',
 '#wd-root .bname{font-size:14px;font-weight:600;letter-spacing:-.02em;white-space:nowrap}',
+'#wd-root .bver{font-size:10.5px;font-weight:500;color:var(--wt3);white-space:nowrap;font-variant-numeric:tabular-nums;margin-top:2px}',
 '#wd-root .pstat{display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--wt2);background:var(--wsoft);border-radius:999px;padding:2px 8px;white-space:nowrap}',
 '#wd-root .pstat i{width:6px;height:6px;border-radius:50%;background:var(--wg);flex:none}',
 '#wd-root .pstat.off i{background:var(--wo)}',
@@ -76,9 +79,13 @@ var CSS = [
 '#wd-root .ibtn.spin{color:var(--wda);pointer-events:none}',
 '#wd-root .ibtn.spin svg{opacity:0}',
 '#wd-root .ibtn.spin::after{content:\'\';position:absolute;left:50%;top:50%;width:13px;height:13px;margin:-6.5px 0 0 -6.5px;border:1.6px solid rgba(128,128,128,.22);border-top-color:currentColor;border-radius:50%;box-sizing:border-box;animation:wdspin .7s linear infinite}',
-'#wd-root .ibtn .ndot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--wda);box-shadow:0 0 0 1.5px var(--wfabric);display:none}',
+'#wd-root .ibtn .uic{position:relative;display:flex;align-items:center;justify-content:center}',
+'#wd-root .ibtn .ndot{position:absolute;top:-3px;right:-4px;width:7px;height:7px;border-radius:50%;background:var(--wda);box-shadow:0 0 0 1.5px var(--wfabric);display:none}',
 '#wd-root .ibtn.has-upd{color:var(--wda)}',
 '#wd-root .ibtn.has-upd .ndot{display:block}',
+'#wd-root .ibtn .utxt{display:none;font-size:10.5px;font-weight:600;line-height:1;white-space:nowrap}',
+'#wd-root .ibtn#wd-update.has-upd{width:auto;padding:0 7px;gap:4px}',
+'#wd-root .ibtn#wd-update.has-upd .utxt{display:inline}',
 '@keyframes wdspin{to{transform:rotate(360deg)}}',
 '@media (prefers-reduced-motion:reduce){#wd-root .ibtn.spin::after{animation-duration:1.6s}}',
 '#wd-root .ptabs{flex:none;display:flex;gap:1px;padding:2px;margin:9px 12px 0;background:var(--wfill);border-radius:9px}',
@@ -211,7 +218,16 @@ var CSS = [
 '#wd-root .wdmodal .bf{display:flex;justify-content:flex-end;gap:8px;padding:11px 14px;border-top:1px solid var(--wline2)}',
 '#wd-root .upd-box{font-size:12px;line-height:1.6}',
 '#wd-root .upd-cur{color:var(--wt2);margin-bottom:8px}',
-'#wd-root .upd-notes{background:var(--wsoft);border:1px solid var(--wline2);border-radius:9px;padding:9px 10px;max-height:150px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:11.5px;color:var(--wtext);margin-bottom:10px}',
+'#wd-root .upd-notes{background:var(--wsoft);border:1px solid var(--wline2);border-radius:9px;padding:9px 10px;max-height:220px;overflow:auto;word-break:break-word;font-size:11.5px;color:var(--wtext);margin-bottom:10px}',
+'#wd-root .upd-notes h4{font-size:12px;font-weight:600;margin:8px 0 4px}',
+'#wd-root .upd-notes h4:first-child{margin-top:0}',
+'#wd-root .upd-notes p{margin:4px 0}',
+'#wd-root .upd-notes ul{margin:4px 0;padding-left:18px}',
+'#wd-root .upd-notes li{margin:2px 0}',
+'#wd-root .upd-notes code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:10.5px;background:var(--wfill);border-radius:4px;padding:0 4px}',
+'#wd-root .upd-notes table{border-collapse:collapse;width:100%;font-size:10.5px;margin:4px 0}',
+'#wd-root .upd-notes th,#wd-root .upd-notes td{border:1px solid var(--wline);padding:2px 5px;text-align:left;vertical-align:top}',
+'#wd-root .upd-notes th{background:var(--wfill);font-weight:600}',
 '#wd-root .upd-st{font-size:11.5px;color:var(--wt2)}',
 '#wd-root .upd-bar{height:4px;border-radius:99px;background:var(--wfill2);overflow:hidden;margin-top:8px;display:none}',
 '#wd-root .upd-bar i{display:block;height:100%;width:0;background:var(--wda);border-radius:99px;transition:width .25s}',
@@ -333,7 +349,7 @@ var state = { open:false, tab:'accounts', accounts:[], current:null, loaded:fals
   keep:null, auto:null, growth:null, models:null, usage:null, system:null, usageDays:7,
   freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false, fqHealAt:0, fqOpen:false, viewKey:null,
   instance:null, family:null, settings:null, instMenuOpen:false, epoch:0, license:null,
-  refreshing:null, lastForceAt:0, update:null };
+  refreshing:null, lastForceAt:0, update:null, updateNotified:null, updateTask:null, updatePoll:null };
 
 /* ---------------- API ---------------- */
 function apiBase() { return state.instance ? API + '/api/i/' + state.instance : API; } // 面板路径自带前导 /，代理拼为 /api/i/<id>/api/xxx
@@ -387,6 +403,7 @@ function detectTheme() {
 /* ---------------- 骨架 ---------------- */
 root.innerHTML = '<style>' + CSS + '</style>' +
   '<button class="fab" id="wd-fab" data-tip="WorkBuddy Tools" aria-label="WorkBuddy Tools，点击打开面板">' +
+    '<span class="ndot"></span>' +
     '<svg viewBox="0 0 48 36" fill="none" aria-hidden="true">' +
       '<rect x="21" y="4" width="21" height="15" rx="5" fill="#fff" opacity=".38"/>' +
       '<rect x="6" y="12" width="23" height="19" rx="6" fill="#fff"/>' +
@@ -400,9 +417,10 @@ root.innerHTML = '<style>' + CSS + '</style>' +
       '<rect x="8" y="13.5" width="2.8" height="4.6" rx="1.4" fill="#111"/>' +
       '<rect x="12.6" y="13.5" width="2.8" height="4.6" rx="1.4" fill="#111"/>' +
     '</svg></span><span class="bname">WorkBuddy Tools</span>' +
+      '<span class="bver" id="wd-ver"></span>' +
       '<button class="ichip" id="wd-inst" data-tip="客户端管理 · 切换实例管理">…' + ICONS.chev + '</button>' +
       '<span class="hbtn"><span class="pstat" id="wd-stat"><i></i><span id="wd-stat-t">连接中…</span></span>' +
-      '<button class="ibtn" id="wd-update" data-tip="检查更新">' + ICONS.update + '<span class="ndot" id="wd-update-dot"></span></button>' +
+      '<button class="ibtn" id="wd-update" data-tip="检查更新"><span class="uic">' + ICONS.update + '<span class="ndot" id="wd-update-dot"></span></span><span class="utxt" id="wd-update-txt"></span></button>' +
       '<button class="ibtn" id="wd-refresh" data-tip="刷新额度与积分">' + ICONS.refresh + '</button>' +
       '<button class="ibtn" id="wd-open-console" data-tip="打开完整控制台">' + ICONS.ext + '</button>' +
       '<button class="ibtn" id="wd-close" data-tip="收起">' + ICONS.x + '</button></span></div>' +
@@ -582,6 +600,10 @@ function updateConn(ok){
   site.textContent = d ? '当前站点 · ' + d : '';
 }
 refreshTimer = setInterval(function(){ if (state.open) refresh(); }, 30000);
+// 后台定期取 daemon 的更新状态（daemon 每 30 分钟回源 GitHub）：有新版本时图标亮起并提示
+var updatePollTimer = setInterval(function(){ if (!document.hidden) loadUpdateState(); }, 5 * 60 * 1000);
+var visHandler = function(){ if (!document.hidden) loadUpdateState(); };
+document.addEventListener('visibilitychange', visHandler);
 refresh();
 
 // 限时免费额度快照（daemon 端 5 分钟缓存；force 才触发真实查询）
@@ -640,23 +662,52 @@ function fmtDate(ts){
   if (isNaN(d.getTime())) return '';
   return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
 }
+var UPDATE_POLL_MS = 700;
 function loadUpdateState(){
   var ep = state.epoch;
   return api('/api/release/status').then(function(d){
     if (ep !== state.epoch) return null;
-    state.update = d; updateBadge(); return d;
+    state.update = d; updateBadge(); notifyUpdate(d); return d;
   }).catch(function(){ return null; });
 }
 function updateBadge(){
-  var b = root.querySelector('#wd-update'); if (!b) return;
   var u = state.update || {};
   var has = u.available === true;
-  b.classList.toggle('has-upd', has);
-  b.setAttribute('data-tip', has ? ('发现新版本 v' + (u.latest || '') + '，点击更新') : '检查更新');
+  var running = updateRunning();
+  var task = state.updateTask;
+  var verEl = root.querySelector('#wd-ver');
+  if (verEl && u.current) verEl.textContent = 'v' + u.current;
+  var b = root.querySelector('#wd-update'); if (!b) return;
+  b.classList.toggle('has-upd', has || running);
+  var txt = root.querySelector('#wd-update-txt');
+  if (txt) txt.textContent = running
+    ? ('更新中' + (task && task.stage === 'downloading' ? ' ' + (Number(task.percent) || 0) + '%' : ''))
+    : (has ? ('有更新 v' + (u.latest || '')) : '');
+  var tip = running
+    ? ('正在后台更新 v' + ((task && task.version) || u.latest || '') + (task && task.stage === 'downloading' ? ' ' + (Number(task.percent) || 0) + '%' : '') + '，点击查看进度')
+    : (has ? ('发现新版本 v' + (u.latest || '') + '，点击更新') : '检查更新');
+  b.setAttribute('data-tip', tip);
+  var fab = root.querySelector('#wd-fab');
+  if (fab) {
+    fab.classList.toggle('has-upd', has || running);
+    fab.setAttribute('data-tip', running ? ('WorkBuddy Tools · 正在后台更新 v' + ((task && task.version) || u.latest || '') + '，点击查看进度')
+      : (has ? ('WorkBuddy Tools · 发现新版本 v' + (u.latest || '') + '，点击更新') : 'WorkBuddy Tools'));
+  }
+}
+// 后台轮询到新版本：图标亮起红点（头部更新图标 + 悬浮球）并提示一次；同一版本不重复打扰
+function notifyUpdate(d){
+  if (!d || d.available !== true || !d.latest) return;
+  if (state.updateNotified === d.latest) return;
+  state.updateNotified = d.latest;
+  try {
+    if (localStorage.getItem('wd-update-notified') === d.latest) return;
+    localStorage.setItem('wd-update-notified', d.latest);
+  } catch (_) {}
+  toast('发现新版本 v' + d.latest + '，点击更新图标查看更新内容', true);
 }
 function onUpdateClick(){
   var u = state.update || {};
-  if (u.available && u.latest) return openUpdateModal();
+  if (updateRunning() || (u.available && u.latest)) return openUpdateModal();
   if (u.phase === 'downloading' || u.phase === 'applying') return openUpdateModal();
   var btn = root.querySelector('#wd-update');
   if (btn) btn.classList.add('spin');
@@ -674,84 +725,168 @@ function onUpdateClick(){
       toast(((e && e.message) || '检查更新失败'), false);
     });
 }
+// 更新说明 Markdown → 安全 HTML（仅支持标题/列表/表格/行内代码/加粗；先转义再拼标签）
+function mdInline(s){
+  return esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\[([^\]]+)\]\((?:https?:)?\/\/[^\s)]+\)/g, '$1');
+}
+function renderNotes(md){
+  var lines = String(md || '').replace(/\r/g, '').split('\n');
+  var out = [], list = [], table = [], para = [];
+  function flushList(){
+    if (!list.length) return;
+    out.push('<ul>' + list.map(function(x){ return '<li>' + mdInline(x) + '</li>'; }).join('') + '</ul>');
+    list = [];
+  }
+  function flushTable(){
+    if (!table.length) return;
+    var rows = table.filter(function(r){ return !/^\s*\|?[\s:|-]+\|?\s*$/.test(r); });
+    if (rows.length) {
+      var cells = function(r){
+        return r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(function(c){ return mdInline(c.trim()); });
+      };
+      var html = '<table>';
+      rows.forEach(function(r, i){
+        var tag = i === 0 ? 'th' : 'td';
+        html += '<tr>' + cells(r).map(function(c){ return '<' + tag + '>' + c + '</' + tag + '>'; }).join('') + '</tr>';
+      });
+      out.push(html + '</table>');
+    }
+    table = [];
+  }
+  function flushPara(){
+    if (!para.length) return;
+    out.push('<p>' + para.map(mdInline).join('<br>') + '</p>');
+    para = [];
+  }
+  function flushAll(){ flushList(); flushTable(); flushPara(); }
+  lines.forEach(function(line){
+    var t = line.trim();
+    var h = /^#{1,6}\s+(.+)$/.exec(t);
+    var li = /^[-*]\s+(.+)$/.exec(t);
+    if (/^\|.*\|$/.test(t) || (table.length && /^\|/.test(t))) {
+      flushList(); flushPara(); table.push(t); return;
+    }
+    if (h) { flushAll(); out.push('<h4>' + mdInline(h[1]) + '</h4>'); return; }
+    if (li) { flushTable(); flushPara(); list.push(li[1]); return; }
+    if (!t) { flushAll(); return; }
+    if (/^(-{3,}|\*{3,})$/.test(t)) { flushAll(); return; }
+    flushList(); flushTable(); para.push(t);
+  });
+  flushAll();
+  return out.join('');
+}
+function updateRunning(){ var t = state.updateTask; return !!(t && t.stage !== 'error' && t.stage !== 'done'); }
+function updateTaskHtml(t){
+  if (!t) return '';
+  if (t.stage === 'checking') return '正在检查最新版本…';
+  if (t.stage === 'downloading') return '正在下载 v' + esc(t.version || '') + '（' + esc(t.asset || '安装包') + ' · ' + fmtBytes(t.done) + ' / ' + fmtBytes(t.total) + '）';
+  if (t.stage === 'applying') return '<span class="okc">✓</span> 更新包已校验，正在替换程序并重启服务…可最小化到后台，完成后自动生效。';
+  if (t.stage === 'restart') return '正在重启服务以完成更新，请稍候…（面板将在新版本启动后自动恢复）';
+  if (t.stage === 'done') return '<span class="okc">✓</span> 已更新到 v' + esc(t.version || '') + '，重新打开客户端后生效。';
+  if (t.stage === 'error') return '<span class="errc">✗ 更新失败：' + esc(t.error || '未知错误') + '</span>';
+  return '';
+}
+function updateBtnText(t){
+  if (!t) return '立即更新';
+  if (t.stage === 'downloading') return '下载中 ' + (Number(t.percent) || 0) + '%';
+  if (t.stage === 'applying' || t.stage === 'restart') return '正在更新…';
+  if (t.stage === 'done') return '已更新';
+  if (t.stage === 'error') return '重试';
+  return '准备中…';
+}
 function openUpdateModal(){
   var u = state.update || {};
   var canApply = u.canApply !== false;
   var notes = String(u.notes || '').trim();
-  if (notes.length > 900) notes = notes.slice(0, 900) + '…';
-  var latest = u.latest || u.targetVersion || '?';
+  var t = state.updateTask;
+  var latest = (t && t.version) || u.latest || u.targetVersion || '?';
+  var running = updateRunning();
+  var defaultSt = canApply
+    ? '点击「立即更新」：自动下载安装包并校验 SHA-256，随后替换程序并重启服务，账号与配置保留；更新在后台进行，可最小化弹窗。'
+    : esc(u.applyBlock || '当前环境不支持自动更新');
+  closeModal();
   var m = openModal(
     '发现新版本 v' + esc(latest),
     '<div class="upd-box">' +
       '<div class="upd-cur">当前 v' + esc(u.current || '?') + ' → 最新 v' + esc(latest) +
         (u.publishedAt ? ' · <span class="hint">' + esc(fmtDate(u.publishedAt)) + '</span>' : '') + '</div>' +
-      (notes ? '<div class="upd-notes">' + esc(notes) + '</div>' : '') +
-      '<div class="upd-st" id="wd-upd-st">' + (canApply
-        ? '点击「立即更新」：自动下载安装包并校验 SHA-256，随后替换程序并重启服务，账号与配置保留。'
-        : esc(u.applyBlock || '当前环境不支持自动更新')) + '</div>' +
+      (notes ? '<div class="upd-notes">' + renderNotes(notes) + '</div>' : '<div class="hint" style="margin-bottom:10px">该版本未提供更新说明</div>') +
+      '<div class="upd-st" id="wd-upd-st">' + (t ? updateTaskHtml(t) : defaultSt) + '</div>' +
       (canApply ? '' : '<div class="hint" style="margin-top:6px">可在 GitHub Releases 手动下载：HanoCode/workbuddy-tools</div>') +
-      '<div class="upd-bar"><i></i></div>' +
+      '<div class="upd-bar" style="' + (t ? 'display:block' : '') + '"><i style="width:' + (t ? (Number(t.percent) || 0) : 0) + '%"></i></div>' +
     '</div>',
-    '<button class="btn ghost" data-close-x>稍后再说</button>' +
-    (canApply ? '<button class="btn pri" id="wd-upd-go">立即更新</button>' : '')
+    '<button class="btn ghost" data-close-x>' + (running ? '最小化' : '稍后再说') + '</button>' +
+    (canApply ? '<button class="btn pri" id="wd-upd-go"' + (running ? ' disabled' : '') + '>' + esc(t ? updateBtnText(t) : '立即更新') + '</button>' : '')
   );
+  m._isUpdate = true;
   m.querySelector('[data-close-x]').addEventListener('click', closeModal);
   var go = m.querySelector('#wd-upd-go');
-  if (go) go.addEventListener('click', function(){ startUpdateApply(m, go); });
+  if (go) go.addEventListener('click', function(){ startUpdateApply(); });
 }
-function startUpdateApply(m, go){
-  m._locked = true;
-  go.disabled = true;
-  go.textContent = '准备中…';
-  var st = m.querySelector('#wd-upd-st');
-  var bar = m.querySelector('.upd-bar');
-  var fill = m.querySelector('.upd-bar i');
-  if (bar) bar.style.display = 'block';
-  var done = false;
-  var setSt = function(html){ if (st) st.innerHTML = html; };
-  var poll = setInterval(function(){
-    api('/api/release/status').then(function(d){
-      if (done || !d) return;
-      if (d.phase === 'downloading' && d.progress) {
-        var pct = Number(d.progress.percent) || 0;
-        if (fill) fill.style.width = pct + '%';
-        go.textContent = '下载中 ' + pct + '%';
-        setSt('正在下载 v' + esc(d.progress.version || d.targetVersion || '') + '（' + esc(d.progress.asset || '') +
-          ' · ' + fmtBytes(d.progress.done) + ' / ' + fmtBytes(d.progress.total) + '）');
-      } else if (d.phase === 'applying') {
-        if (fill) fill.style.width = '100%';
-        go.textContent = '正在更新…';
-        setSt('下载校验完成，正在替换程序并重启服务，请稍候…');
-      } else if (d.phase === 'checking') {
-        setSt('正在检查最新版本…');
-      }
-    }).catch(function(){
-      if (done) return;
-      setSt('正在重启服务以完成更新，请稍候…（面板将在新版本启动后自动恢复）');
-      go.textContent = '更新中…';
+function paintUpdateModal(){
+  var m = root.querySelector('.wdmodal'); if (!m || !m._isUpdate) return;
+  var t = state.updateTask;
+  var st = m.querySelector('#wd-upd-st'); if (st && t) st.innerHTML = updateTaskHtml(t);
+  var bar = m.querySelector('.upd-bar'); if (bar) bar.style.display = t ? 'block' : 'none';
+  var fill = m.querySelector('.upd-bar i'); if (fill) fill.style.width = (t ? (Number(t.percent) || 0) : 0) + '%';
+  var go = m.querySelector('#wd-upd-go');
+  if (go && t) { go.disabled = updateRunning() || t.stage === 'done'; go.textContent = updateBtnText(t); }
+  var min = m.querySelector('[data-close-x]'); if (min) min.textContent = updateRunning() ? '最小化' : '稍后再说';
+}
+// 后台更新任务与弹窗解耦：弹窗最小化/关闭后继续下载与替换，重开弹窗可看到实时进度
+function syncUpdateTask(d){
+  if (!d) return;
+  state.update = d; updateBadge();
+  var t = state.updateTask;
+  if (!t || t.stage === 'error' || t.stage === 'done') return;
+  if (d.phase === 'downloading' && d.progress) {
+    t.stage = 'downloading';
+    t.percent = Number(d.progress.percent) || 0;
+    t.version = d.progress.version || d.targetVersion || t.version;
+    t.asset = d.progress.asset || t.asset || '';
+    t.done = d.progress.done; t.total = d.progress.total;
+  } else if (d.phase === 'applying') {
+    t.stage = 'applying'; t.percent = 100;
+  } else if (d.phase === 'idle' && t.stage === 'restart' && t.version && d.current === t.version) {
+    t.stage = 'done';
+    if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+  }
+  updateBadge(); paintUpdateModal();
+}
+function startUpdateApply(){
+  if (updateRunning()) return;
+  var ver = (state.update && (state.update.latest || state.update.targetVersion)) || '';
+  state.updateTask = { stage: 'checking', percent: 0, version: ver, asset: '', done: 0, total: 0, error: '' };
+  if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+  state.updatePoll = setInterval(function(){
+    api('/api/release/status').then(function(d){ syncUpdateTask(d); }).catch(function(){
+      var t = state.updateTask;
+      if (!t || t.stage === 'error' || t.stage === 'done') return;
+      t.stage = 'restart';
+      paintUpdateModal();
     });
-  }, 700);
+  }, UPDATE_POLL_MS);
+  updateBadge(); paintUpdateModal();
   api('/api/release/apply', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
     .then(function(r){
-      done = true; clearInterval(poll);
+      var t = state.updateTask; if (!t) return;
       if (r && r.applying) {
-        if (fill) fill.style.width = '100%';
-        setSt('<span class="okc">✓</span> 更新包已校验，正在替换程序并重启服务…面板会在新版本启动后自动恢复。');
-        go.textContent = '正在更新…';
+        t.stage = 'applying'; t.percent = 100;
+        updateBadge(); paintUpdateModal();
         return;
       }
-      done = false; clearInterval(poll);
-      m._locked = false;
-      if (bar) bar.style.display = 'none';
-      go.disabled = false; go.textContent = '重试';
-      setSt('<span class="errc">✗ 更新失败：' + esc((r && r.error) || '未知错误') + '</span>');
+      t.stage = 'error'; t.error = (r && r.error) || '未知错误';
+      if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+      updateBadge(); paintUpdateModal();
     })
     .catch(function(e){
-      done = true; clearInterval(poll);
-      m._locked = false;
-      if (bar) bar.style.display = 'none';
-      go.disabled = false; go.textContent = '重试';
-      setSt('<span class="errc">✗ 更新失败：' + esc((e && e.message) || '未知错误') + '</span>');
+      var t = state.updateTask; if (!t) return;
+      t.stage = 'error'; t.error = (e && e.message) || '未知错误';
+      if (state.updatePoll) { clearInterval(state.updatePoll); state.updatePoll = null; }
+      updateBadge(); paintUpdateModal();
     });
 }
 
@@ -2037,7 +2172,7 @@ function renderSettings() {
   var aboutUpd = q('#wd-about-update');
   if (aboutUpd) aboutUpd.addEventListener('click', function(){
     var u = state.update || {};
-    if (u.available || u.phase === 'downloading' || u.phase === 'applying') return openUpdateModal();
+    if (updateRunning() || u.available || u.phase === 'downloading' || u.phase === 'applying') return openUpdateModal();
     if (u.phase === 'checking') return;
     var btn = this;
     btn.disabled = true; btn.textContent = '检查中…';
@@ -3157,6 +3292,9 @@ function teardown() {
   try { mo.disconnect(); } catch(_){}
   try { clearInterval(healTimer); } catch(_){}
   try { clearInterval(refreshTimer); } catch(_){}
+  try { clearInterval(updatePollTimer); } catch(_){}
+  try { if (state.updatePoll) clearInterval(state.updatePoll); state.updatePoll = null; } catch(_){}
+  try { document.removeEventListener('visibilitychange', visHandler); } catch(_){}
   try { clearRetry(); } catch(_){}
   try { document.removeEventListener('pointerdown', docHandler, true); } catch(_){}
   try { root.remove(); } catch(_){}

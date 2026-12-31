@@ -45,9 +45,21 @@ fi
 git -C "$DIR" push origin "$TAG" 2>/dev/null || echo "（未配置远端，跳过 push；发布仍可继续）"
 
 # GitHub Release
+# Release 说明：更新内容取上个 tag 之后的提交标题（发布提交写清楚改了什么），下载表放在最后，
+# 面板更新弹窗优先展示更新内容。
 NOTES="$DIR/dist/RELEASE-NOTES-$VERSION.md"
+PREV_TAG="$(git -C "$DIR" describe --tags --abbrev=0 "${TAG}^" 2>/dev/null || true)"
+CHANGES="$(git -C "$DIR" log "${PREV_TAG:+$PREV_TAG..}HEAD" --no-merges --pretty=format:'- %s' \
+  | sed -E 's/^- release: v?[0-9]+(\.[0-9]+)*[[:space:]]*/- /' | awk 'NF')"
+[ -n "$CHANGES" ] || CHANGES="- 维护与修复"
 {
-  echo "## WorkBuddy Tools $VERSION"
+  echo "## WorkBuddy Tools v$VERSION"
+  echo
+  echo "### 更新内容"
+  echo
+  echo "$CHANGES"
+  echo
+  echo "### 下载安装"
   echo
   echo "三平台发布包（纯 Node ≥ 22 零依赖；SHA-256 见同名 .sha256）："
   echo
