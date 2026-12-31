@@ -72,7 +72,7 @@ function renderUsage(){
 var SYS_PATHS = [
   '/api/capabilities?refresh=1', '/api/token/keepalive', '/api/growth/keepalive/status',
   '/api/ratelimit?activeOnly=false', '/api/sleep-mode', '/api/autostart', '/api/update/status', '/api/release/status',
-  '/api/apps', '/api/housekeeping', '/api/session/inspect', '/api/session/dirty', '/api/pins', '/api/persona',
+  '/api/apps', '/api/family', '/api/housekeeping', '/api/session/inspect', '/api/session/dirty', '/api/pins', '/api/persona',
 ];
 function loadSystem(){
   var ep = state.epoch;
@@ -84,8 +84,8 @@ function loadSystem(){
       state.system = d;
     });
 }
-function sysRow(label, detail, badge, act){
-  var btn = act ? '<button class="btn ghost sm" data-sys="' + esc(act) + '">' + esc(act.split(':')[0]) + '</button>' : '';
+function sysRow(label, detail, badge, act, dim){
+  var btn = act ? '<button class="btn ghost sm"' + (dim ? ' style="opacity:.55"' : '') + ' data-sys="' + esc(act) + '">' + esc(act.split(':')[0]) + '</button>' : '';
   return '<div class="setrow"><span class="k">' + esc(label) + (detail ? '<span class="d">' + esc(detail) + '</span>' : '') +
     '</span><span class="ctl">' + (badge ? '<span class="tag ' + (badge.cls || '') + '">' + esc(badge.text) + '</span>' : '') + btn + '</span></div>';
 }
@@ -99,7 +99,7 @@ function renderSystem(){
   var caps = d['/api/capabilities'] || {}, tk = d['/api/token/keepalive'] || {}, ka = d['/api/growth/keepalive/status'] || {};
   var rl = d['/api/ratelimit'] || {}, sl = d['/api/sleep-mode'] || {}, au = d['/api/autostart'] || {}, up = d['/api/update/status'] || {};
   var ru = d['/api/release/status'] || {};
-  var apps = d['/api/apps'] || {}, hk = d['/api/housekeeping'] || {}, ins = d['/api/session/inspect'] || {};
+  var apps = d['/api/apps'] || {}, fam = d['/api/family'] || [], hk = d['/api/housekeeping'] || {}, ins = d['/api/session/inspect'] || {};
   var dirty = d['/api/session/dirty'] || {}, pins = d['/api/pins'] || {}, persona = d['/api/persona'] || {};
   var capHtml = caps.items ? caps.items.map(function(i){
     return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(i.label) + '</b><span class="d">' + esc(i.detail || '') + '</span></span>' +
@@ -113,13 +113,25 @@ function renderSystem(){
     var when = r.resetAt ? fmtTime(r.resetAt) : '未知';
     return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(r.modelName || r.modelId) + '</b>' +
       '<span class="d">code ' + esc(r.reasonCode) + (r.global ? ' · 模型全局' : '') + ' · 预计解封 ' + esc(when) +
-      (r.remainingMin != null ? '（剩 ' + r.remainingMin + ' 分钟）' : '') + '</span></span>' +
-      '<span class="ctl"><span class="tag t-err">' + esc(r.remainingMin != null ? r.remainingMin + 'm' : '限流') + '</span></span></div>';
+      (r.remainingMin != null ? '（剩 ' + r.remainingMin + ' 分钟）' : '') +
+      (r.evidenceAt ? ' · 已有恢复实证 ' + esc(fmtTime(r.evidenceAt)) : '') + '</span></span>' +
+      '<span class="ctl"><span class="tag ' + (r.recovered ? 't-ok' : 't-err') + '">' +
+      esc(r.recovered ? '已恢复' : (r.remainingMin != null ? r.remainingMin + 'm' : '限流')) + '</span></span></div>';
   }).join('');
   var appHtml = (apps.apps || []).map(function(a){
     var cur = (apps.targets || {})[a.profile] || a.bin || '';
     return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(a.name || a.label || a.profile) + '</b><span class="d">' + esc(cur) + '</span></span>' +
       '<span class="ctl"><span class="tag ' + (a.installed ? 't-ok' : 't-warn') + '">' + (a.installed ? '已发现' : '未安装') + '</span></span></div>';
+  }).join('');
+  var famArr = Array.isArray(fam) ? fam : (fam.items || []);
+  var famLocked = licLocked(); // 未激活时 /api/family/start|stop 是 Pro 路径：不给 403，改为激活引导
+  var famHtml = famArr.map(function(x){
+    var act = x.isSelf || !x.installed || !x.apiPort ? '' : (x.running ? '停止:' + x.id : '启动:' + x.id);
+    var dim = famLocked && !!act;
+    return sysRow(x.label || x.id,
+      (x.running ? '运行中' + (x.current ? ' · ' + esc(x.current) : '') : '未运行') + ' · 端口 ' + esc(x.apiPort) + (dim ? ' · 激活后可启停' : ''),
+      { text: dim ? '未激活' : (x.isSelf ? '当前实例' : (x.installed ? (x.running ? '已纳管' : '已安装') : '未安装')), cls: x.running ? 't-ok' : '' },
+      act, dim);
   }).join('');
   bodyEl.innerHTML =
     '<div class="sec-h"><span class="sec-t">系统状态</span><span class="sec-a"><button class="btn ghost sm" id="wd-sys-refresh">刷新</button></span></div>' +
@@ -151,6 +163,8 @@ function renderSystem(){
       sysRow('个性化跟随', '布局 ' + esc(persona.layout || '?') + ' · 快照 ' + (Array.isArray(persona.snapshots) ? persona.snapshots.length : (Number(persona.snapshots) || 0)),
         { text: persona.follow ? '开启' : '关闭', cls: persona.follow ? 't-ok' : '' }, '个性化:' + (persona.follow ? '关闭' : '开启')) +
     '</div>' +
+    '<div class="sh" style="margin:13px 2px 8px">WorkBuddy 家族实例纳管 <span class="sub">独立实例 · 状态 / 启停</span></div>' +
+    '<div class="group set">' + (famHtml || '<div class="hint" style="padding:10px">未发现可纳管实例</div>') + '</div>' +
     '<div class="sh" style="margin:13px 2px 8px">备份回收 / 会话维护</div>' +
     '<div class="group set">' +
       sysRow('会话备份体积', (hk.sessions || 0) + ' 个会话 · ' + (hk.totalBytes ? (hk.totalBytes / 1073741824).toFixed(2) + ' GB' : '0') + ' / 上限 ' + ((hk.limitBytes || 0) / 1073741824).toFixed(0) + ' GB',
@@ -164,6 +178,7 @@ function renderSystem(){
     '<div class="sh" style="margin:13px 2px 8px">自检 · 待办 · 分组与备份</div>' +
     '<div class="group set">' +
       sysRow('doctor 自检', '离线检查目录/凭据/会话库/路径/锁，脱敏输出', { text: '运行', cls: 't-ok' }, '自检') +
+      sysRow('运行日志', '分片 1MiB × 4 · 7 天保留 · 出站脱敏，可粘贴排障', { text: '查看', cls: 't-ok' }, '运行日志') +
       sysRow('待办概览', '需重登 / 未签 / 临期 / 限流 / 切换状态', { text: '查看', cls: 't-ok' }, '待办概览') +
       sysRow('账号分组', '按组筛选调度与展示', { text: '管理', cls: 't-ok' }, '分组管理') +
       sysRow('回收站', '账号删除与配置备份可恢复', { text: '查看', cls: 't-ok' }, '回收站') +
@@ -177,11 +192,59 @@ function renderSystem(){
   });
 }
 
-function sysAction(act, btn){
+function showLogs(){
+  return api('/api/logs?lines=120').then(function(r){
+    var rows = (r.lines || []).map(function(l){ return esc(l); }).join('\n');
+    bodyEl.innerHTML = '<div class="sec-h"><span class="sec-t">运行日志 <b class="num">' + esc(r.count || 0) + ' 行</b></span>' +
+      '<span class="sec-a"><button class="btn ghost sm" id="wd-logs-back">返回</button></span></div>' +
+      '<div class="hint" style="margin:6px 2px">文件 ' + esc((r.files || []).join(' / ')) + (r.truncated ? ' · 已截取最近 120 行' : '') + '</div>' +
+      '<div class="group"><pre style="max-height:420px;overflow:auto;font-size:11px;line-height:1.5;padding:10px;white-space:pre-wrap;word-break:break-all">' +
+      (rows || '暂无日志') + '</pre></div>';
+    var bk = bodyEl.querySelector('#wd-logs-back');
+    if (bk) bk.addEventListener('click', function(){ state.system = null; renderSystem(); });
+  }).catch(function(e){ toast('读取日志失败：' + e.message, false); });
+}
+
+// 云端定时签到使用说明：面板内嵌 docs/CLOUD_CHECKIN.md 要点，不新开端点、不自动拉取凭据
+function showCloudGuide(){
+  var row = function(k, d){ return '<div class="setrow"><span class="k">' + esc(k) + '<span class="d">' + esc(d) + '</span></span></div>'; };
+  var body = '<div style="max-height:min(68vh,540px);overflow:auto">' +
+    '<div class="hint" style="margin-bottom:8px">可选能力，默认关闭。完整说明见随包 docs/CLOUD_CHECKIN.md；面板不能直接开关 GitHub Secret。</div>' +
+    '<div class="sh" style="margin:10px 2px 6px">一、先选路径</div><div class="group set">' +
+      row('本机系统定时签到（推荐）', '默认开启 · wd schedcheckin install 9 5 或本页「系统定时签到」直接开关 · 凭据不出本机 · daemon 挂掉仍可补签') +
+      row('云端定时签到', 'GitHub Actions cron 每日 09:05（UTC+8）· 凭据复制到 GitHub Secrets，离开本机 · 需仓库 Settings 权限') +
+    '</div>' +
+    '<div class="sh" style="margin:10px 2px 6px">二、开启步骤</div><div class="group set">' +
+      row('1 生成凭据串', 'node bin/wd.js cloudexport --show（默认只打印脱敏摘要）；或点下方「复制云端串」，格式 [{ "uid": "...", "token": "eyJ..." }]') +
+      row('2 建 Secret', '仓库 Settings → Secrets and variables → Actions → New repository secret，Name = WD_CLOUD_ACCOUNTS，Value = 上一步的串') +
+      row('3 验证', 'Actions 页选 Scheduled Checkin (optional) → Run workflow；日志出现 CLAIMED / ALREADY 即生效，之后每日自动执行') +
+    '</div>' +
+    '<div class="sh" style="margin:10px 2px 6px">三、关闭 / 轮换</div><div class="group set">' +
+      row('关闭云端签到', '删除 Secret WD_CLOUD_ACCOUNTS（脚本回到「跳过」），或在 Actions 页停用该 workflow') +
+      row('令牌过期 / 换号', '重新 cloudexport --show，更新同名 Secret 的 Value；只做本机签到则删 Secret + wd schedcheckin install 9 5') +
+    '</div>' +
+    '<div class="sh" style="margin:10px 2px 6px">四、状态与边界</div>' +
+    '<div class="hint" style="margin-bottom:6px">CLAIMED / ALREADY 成功或已签；INACTIVE、RETRY 下轮自动重试；未配置 Secret 时打印「跳过」并退出 0，不产生 CI 红灯。CI 变红仅 401 / 令牌类硬失败。</div>' +
+    '<div class="hint">风险：云端路径凭据离开本机由 GitHub Secrets 保管，仓库 permissions 为 contents: read；签到接口由桌面端逆向，官方改版可能失效。默认数据面不依赖该工作流。</div>' +
+  '</div>';
+  var m = openModal('云端定时签到 · 使用说明', body,
+    '<button class="btn" data-x>关闭</button><button class="btn pri" id="wd-cloud-copy">复制云端串</button>');
+  m.querySelector('[data-x]').addEventListener('click', closeModal);
+  m.querySelector('#wd-cloud-copy').addEventListener('click', copyCloudSecret);
+}
+function copyCloudSecret(){
+  if (!confirm('将用本机登录凭据生成明文串并复制到剪贴板，用于 GitHub Secrets（凭据会离开本机）。确定继续？')) return;
+  return api('/api/cloud-checkin/export')
+    .then(function(r){ copyText(r.secret); toast('已复制 WD_CLOUD_ACCOUNTS，请粘贴到仓库 Settings → Secrets and variables → Actions', true); })
+    .catch(function(e){ toast('失败：' + e.message, false); });
+}
+
+// onDone：其它 Tab 复用本动作时自定义刷新（自动化 Tab 的定时签到行走这里）
+function sysAction(act, btn, onDone){
   var post = function(url, body){
     return api(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body || {}) });
   };
-  var reload = function(){ state.system = null; loadSystem().then(renderSystem); };
+  var reload = function(){ if (onDone) return onDone(); state.system = null; loadSystem().then(renderSystem); };
   var run = function(p, msg){
     btn.disabled = true; btn.textContent = '处理中…';
     return p.then(function(r){
@@ -206,6 +269,11 @@ function sysAction(act, btn){
     var en = act.indexOf('开启') > 0;
     return run(post('/api/autostart', { enabled: en }), en ? '开机自启已开启' : '开机自启已关闭');
   }
+  if (act.indexOf('定时签到:') === 0) {
+    var scEn = act.indexOf('开启') > 0;
+    return run(post('/api/scheduled-checkin', { enabled: scEn }), scEn ? '系统定时签到已开启（默认 09:05）' : '系统定时签到已关闭');
+  }
+  if (act === '使用说明') return showCloudGuide();
   if (act === '检查更新') {
     return api('/api/release/check', { method:'POST', headers:{'Content-Type':'application/json'}, body:'{}' })
       .then(function(r){
@@ -232,6 +300,12 @@ function sysAction(act, btn){
     var f = act.indexOf('开启') > 0;
     return run(post('/api/persona/config', { follow: f }), f ? '个性化跟随已开启' : '个性化跟随已关闭');
   }
+  if (act.indexOf('启动:') === 0 || act.indexOf('停止:') === 0) {
+    if (licLocked()) return licNudge('多客户端实例启停');
+    var starting = act.indexOf('启动:') === 0;
+    var fid = act.split(':')[1];
+    return run(post('/api/family/' + (starting ? 'start' : 'stop'), { id: fid }), starting ? '实例已启动' : '实例已停止');
+  }
   if (act === '回收备份') {
     if (!confirm('回收旧会话备份？将删除超出保留期的备份文件。')) return;
     return run(post('/api/housekeeping/prune', { dryRun:false, confirm:true }), '备份回收完成');
@@ -246,6 +320,7 @@ function sysAction(act, btn){
   }
   if (act === '置顶同步') return run(post('/api/pins/sync', {}), '置顶同步完成');
   if (act === '自检') return doctorFlow(false);
+  if (act === '运行日志') return showLogs();
   if (act === '待办概览') return todoFlow();
   if (act === '分组管理') return groupsFlow();
   if (act === '回收站') return trashFlow();

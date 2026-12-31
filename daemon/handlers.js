@@ -2,7 +2,8 @@
 // handlers.js —— HTTP API 处理器集合（由 daemon.js 注入运行期上下文）。
 // 仅做参数校验与能力编排；具体实现见各领域模块（growth/models/session-* 等）。
 const path = require('node:path');
-const { DATA_DIR, log, nowStr, readJson, withUidLock } = require('./core.js');
+const { DATA_DIR, log, nowStr, readJson, readLog, withUidLock } = require('./core.js');
+const adapter = require('./adapter.js');
 const pool = require('./pool.js');
 const checkin = require('./checkin.js');
 const health = require('./health.js');
@@ -480,8 +481,30 @@ const handlers = {
   },
 
   // ---- 限流台账（自动观测 + 页面主动上报） ----
+  // 运行日志只读（有界分片 + 出站脱敏；不回本机绝对路径）
+  logRead(params) { const p = params || {}; return readLog({ lines: p.lines, tag: p.tag, level: p.level }); },
+  networkStatus() { return { ok: true, ...require('./host-failover.js').status() }; },
   rateLimitList(params) { return ratelimit.list({ uid: (params || {}).uid || undefined, activeOnly: (params || {}).activeOnly !== false }); },
   rateLimitReport(patch) { return ratelimit.record(patch || {}); },
+  async rateLimitScan() { return require('./ratelimit-scan.js').scan(); },
+
+  // ---- 本机系统级定时签到（launchd / systemd timer / schtasks） ----
+  async scheduledCheckinStatus() { return require('./scheduled-checkin.js').status(); },
+  async scheduledCheckinSet(patch) {
+    const j = patch || {};
+    const s = require('./scheduled-checkin.js');
+    if (j.enabled === false || j.uninstall === true) return s.uninstall();
+    const p = { enabled: true };
+    if (j.hour !== undefined) p.hour = j.hour;
+    if (j.minute !== undefined) p.minute = j.minute;
+    return s.install(p);
+  },
+  async scheduledCheckinRun() { return require('./scheduled-checkin.js').runOnce(); },
+  // 可选云端签到：只在用户点「复制云端串」时按需生成，不进 SYS_PATHS 自动拉取，不写日志明文
+  cloudCheckinExport(params) {
+    const p = params || {};
+    return require('./cloud-export.js').exportSecret({ profile: p.profile, base64: p.base64 === true || p.base64 === 'true' });
+  },
   rateLimitClear(patch) { return ratelimit.clear(patch || {}); },
 
   // ---- 防休眠 ----

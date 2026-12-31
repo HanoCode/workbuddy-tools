@@ -5,7 +5,10 @@
 //      resetAt 完全来自官方错误体（本地不推算），支持秒/毫秒时间戳；
 //   2) 面板/控制台主动上报（POST /api/ratelimit/report，原版页面捕获通道的等价入口）。
 // 跨账号判定：同 modelId + resetAt + code 在别的账号也出现过 → 判定为「模型全局限制」。
-// 安全边界：只存 uid / model / resetAt / code；不存任何消息内容或令牌。
+// 反证优先（借鉴 NextAgentX client_limits.rs 的事实性结论，非复制代码）：
+// 6004 文案里的 resetAt 是**配额窗口重置时刻**，不是解锁时刻；限流事件之后若确有成功模型活动
+// （evidenceAt），就不再判「仍受限」。evidenceAt 由 ratelimit-scan.js 只读扫描本地会话日志写入。
+// 安全边界：只存 uid / model / resetAt / code / evidenceAt 时间戳；不存任何消息内容或令牌。
 const path = require('node:path');
 const { DATA_DIR, atomicWrite, readJson, log } = require('./core.js');
 
@@ -32,7 +35,8 @@ function sanitize(inp) {
     ok: true, record: {
       uid: inp.uid ? String(inp.uid).slice(0, 128) : null,
       modelId, modelName: String(inp.modelName || '').slice(0, 120),
-      resetAt, reasonCode, observedAt: Date.now(), source: String(inp.source || 'report').slice(0, 60),
+      resetAt, reasonCode, observedAt: Date.now(), evidenceAt: null,
+      source: String(inp.source || 'report').slice(0, 60),
     },
   };
 }
@@ -54,11 +58,41 @@ function record(inp) {
   return { ok: true, record: r, deduped: !!dup };
 }
 
-// 同模型同 resetAt 是否已在别的账号出现（模型全局限流判定）；records 可传入复用，避免逐条重读文件
+// 「仍受限」必须无反证：resetAt 未过且该事件之后没有成功模型活动。
+// evidenceAt 必须严格晚于 observedAt，避免历史成功产出误当本次限流的恢复实证。
+function isActive(r, now = Date.now()) {
+  if (!(r.resetAt === null || r.resetAt > now)) return false;
+  return !(Number(r.evidenceAt) > (r.observedAt || 0));
+}
+
+// 只读扫描器写入恢复实证：events = [{ uid, modelId, at }]，at 为成功模型活动时刻。
+// 只取比 observedAt 晚、且比现有 evidenceAt 更早的首个活动（首个反证时刻）。
+function markEvidence(events = []) {
+  const db = read();
+  let updated = 0;
+  for (const ev of (Array.isArray(events) ? events : [])) {
+    const uid = ev && ev.uid ? String(ev.uid) : '';
+    const modelId = ev ? String(ev.modelId || '').trim() : '';
+    const at = ev ? Number(ev.at) : NaN;
+    if (!uid || !modelId || !Number.isFinite(at)) continue;
+    for (const r of db.records) {
+      if (r.uid !== uid || r.modelId !== modelId) continue;
+      if (!(at > (r.observedAt || 0))) continue;
+      if (r.evidenceAt && r.evidenceAt <= at) continue;
+      r.evidenceAt = at;
+      updated++;
+    }
+  }
+  if (updated) { write(db); log('ratelimit', `写入恢复实证 ${updated} 条（反证优先）`); }
+  return { ok: true, updated };
+}
+
+// 同模型同 resetAt 是否已在别的账号出现（模型全局限流判定）；已有恢复实证的记录不再算在内
 function hasElsewhereIn(records, { uid, modelId, resetAt, reasonCode }) {
   if (!modelId || resetAt === null || resetAt === undefined) return false;
   const now = Date.now();
-  return records.some((x) => x.uid !== uid && x.modelId === modelId && x.resetAt === Number(resetAt) && (x.resetAt || 0) > now && (!reasonCode || x.reasonCode === Number(reasonCode)));
+  return records.some((x) => x.uid !== uid && x.modelId === modelId && x.resetAt === Number(resetAt)
+    && isActive(x, now) && (!reasonCode || x.reasonCode === Number(reasonCode)));
 }
 function hasElsewhere(opts) { return hasElsewhereIn(read().records, opts); }
 
@@ -67,11 +101,11 @@ function list({ uid, activeOnly = true } = {}) {
   const s = read();
   const items = s.records
     .filter((r) => (!uid || r.uid === uid))
-    .filter((r) => !activeOnly || r.resetAt === null || r.resetAt > now)
-    .map((r) => ({ ...r, active: r.resetAt === null || r.resetAt > now, global: hasElsewhereIn(s.records, { uid: r.uid, modelId: r.modelId, resetAt: r.resetAt, reasonCode: r.reasonCode }), remainingMin: r.resetAt ? Math.max(0, Math.round((r.resetAt - now) / 60000)) : null }))
+    .filter((r) => !activeOnly || isActive(r, now))
+    .map((r) => ({ ...r, active: isActive(r, now), recovered: !!(Number(r.evidenceAt) > (r.observedAt || 0)), global: hasElsewhereIn(s.records, { uid: r.uid, modelId: r.modelId, resetAt: r.resetAt, reasonCode: r.reasonCode }), remainingMin: r.resetAt ? Math.max(0, Math.round((r.resetAt - now) / 60000)) : null }))
     .sort((a, b) => (a.resetAt || Infinity) - (b.resetAt || Infinity));
   const byUid = {};
-  for (const r of items) { if (!r.uid) continue; (byUid[r.uid] = byUid[r.uid] || []).push({ modelId: r.modelId, modelName: r.modelName, resetAt: r.resetAt, reasonCode: r.reasonCode, global: r.global }); }
+  for (const r of items) { if (!r.uid) continue; (byUid[r.uid] = byUid[r.uid] || []).push({ modelId: r.modelId, modelName: r.modelName, resetAt: r.resetAt, reasonCode: r.reasonCode, global: r.global, recovered: r.recovered }); }
   return { ok: true, now, active: items.length, total: s.records.length, items: items.slice(0, 100), byUid };
 }
 
@@ -91,4 +125,4 @@ function pruneState({ days = 30 } = {}) {
   return before - db.records.length;
 }
 
-module.exports = { pruneState, record, list, clear, hasElsewhere, CODES };
+module.exports = { pruneState, record, list, clear, hasElsewhere, hasElsewhereIn, isActive, markEvidence, CODES };

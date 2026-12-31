@@ -5,10 +5,13 @@ const { readJson } = require('./core.js');
 
 const DAY_MS = 86400 * 1000;
 const MONTHLY_RE = /month|monthly|包月|月度|月卡|30d|30天/i;
+// CreditGroups 形状的 Kind 语义：plan_* / month* / subscription* 属月包清零，
+// 其余（benefit / model_exclusive / campaign …）属活动/赠送。与 health.MONTHLY_KIND 同口径。
+const KIND_MONTHLY = /^(plan[_-]|month|monthly|subscription)/i;
 
 function classifySegment(s) {
   const text = `${s && (s.packageCode || s.source || '')}`;
-  return MONTHLY_RE.test(text) ? 'monthly' : 'campaign';
+  return (MONTHLY_RE.test(text) || KIND_MONTHLY.test(text)) ? 'monthly' : 'campaign';
 }
 
 function dayKey(ts) {

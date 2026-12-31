@@ -4,37 +4,22 @@ function renderSettings() {
   if (!state.settings) {
     bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">读取配置…</div></div>';
     Promise.all([
-      api('/api/config'), api('/api/family'), api('/api/status').catch(function(){ return null; }),
-      api('/api/capabilities').catch(function(){ return null; }),
-      api('/api/ratelimit').catch(function(){ return null; }),
-      api('/api/growth/keepalive/status').catch(function(){ return null; }),
+      api('/api/config'), api('/api/status').catch(function(){ return null; }),
       api('/api/release/status').catch(function(){ return null; })
     ])
       .then(function(rs){
-        if (rs[6]) { state.update = rs[6]; updateBadge(); }
-        state.settings = { config: rs[0].config || {}, family: rs[1], status: rs[2], caps: rs[3], rl: rs[4], ka: rs[5] };
+        if (rs[2]) { state.update = rs[2]; updateBadge(); }
+        state.settings = { config: rs[0].config || {}, status: rs[1] };
         renderSettings();
       })
-      .catch(function(){ state.settings = { config: {}, family: null, status: null }; renderSettings(); });
+      .catch(function(){ state.settings = { config: {}, status: null }; renderSettings(); });
     return;
   }
   var d = state.settings;
   var cfg = d.config || {};
-  var fam = d.family || { instances: [] };
   var st = d.status || {};
-  // -- 通用 --
+  // -- 通用（仅非自动化偏好；自动化开关已归到「自动化」Tab） --
   var general = '<div class="group set">' +
-    '<div class="setrow"><span class="k">自动签到 <span class="d">每拍只签当日未签账号，幂等</span></span><span class="ctl"><button class="btn ghost" id="wd-s-auto">' + (cfg.autoCheckin ? '已开启 · 点击关闭' : '已关闭 · 点击开启') + '</button></span></div>' +
-    '<div class="setrow"><span class="k">巡签节奏 <span class="d">自动签到与健康巡检的拍间隔</span></span><span class="ctl"><select id="wd-s-tick">' +
-      [3,5,10,15,30,60].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.tickMinutes) === v ? ' selected' : '') + '>每 ' + v + ' 分钟</option>'; }).join('') + '</select></span></div>' +
-    '<div class="setrow"><span class="k">签到门控 <span class="d">当日到点后才开签（本地时区）</span></span><span class="ctl"><input id="wd-s-gate" placeholder="HH:MM" value="' + esc(String(cfg.checkinAfter || '')) + '" style="width:76px"></span></div>' +
-    '<div class="setrow"><span class="k">奖励巡收 <span class="d">每拍自动接取任务/领取奖励/兑换档位/旅行领取/抽奖（全走官方任务体系）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-rsw">' + (cfg.autoRewardsSweep ? '已开启（默认开）' : '已关闭') + '</button></span></div>' +
-    '<div class="setrow"><span class="k">令牌主动保活 <span class="d">到期前静默刷新令牌，减少「令牌失效→重新登录」</span></span><span class="ctl"><button class="btn ghost" id="wd-s-tk">' + (cfg.autoTokenRefresh !== false ? '已开启（默认开）' : '已关闭') + '</button></span></div>' +
-    '<div class="setrow"><span class="k">活跃保活 <span class="d">云端会话激活刷当日活跃（默认关 · 每账号每日消耗一次模型调用）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-ka">' + (cfg.autoKeepalive === true ? '已开启' : '已关闭（默认关）') + '</button></span></div>' +
-    '<div class="setrow"><span class="k">工作目录修复 <span class="d">重建被删的会话工作目录（只建目录，不改会话内容）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-cwd">' + (cfg.repairDirs === true ? '已开启' : '已关闭（默认关）') + '</button></span></div>' +
-        '<div class="setrow"><span class="k">自动切号 <span class="d">当前账号失效/积分耗尽时自动切到最优健康账号（会话保留+完整切换链；sticky 账号不会被替换）</span></span><span class="ctl"><button class="btn ghost" id="wd-s-asw">' + (cfg.autoSwitch ? '已开启（默认关）' : '已关闭（默认关）') + '</button></span></div>' +
-    '<div class="setrow"><span class="k">切号冷却 <span class="d">两次自动切号的最小间隔</span></span><span class="ctl"><select id="wd-s-aswcd">' +
-      [60, 300, 900, 1800].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.autoSwitchCooldownSec) === v ? ' selected' : '') + '>' + (v >= 60 ? (v / 60) + ' 分钟' : v + ' 秒') + '</option>'; }).join('') + '</select></span></div>' +
         '<div class="setrow"><span class="k">手动同步上限 <span class="s2 d">「会话」页手动同步条数；切换时全量复制源账号会话</span></span><span class="ctl"><select id="wd-s-keep">' +
       [10,30,50,100].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.keepLimit) === v ? ' selected' : '') + '>' + v + ' 条</option>'; }).join('') + '</select></span></div>' +
     '<div class="setrow"><span class="k">操作确认提示 <span class="d">切换/停用账号的确认弹窗；已勾选「不再提示」时可在此恢复</span></span><span class="ctl"><button class="btn ghost" id="wd-s-reset-hints">' + (swSkipConfirm() ? '恢复切换确认' : '已开启') + '</button></span></div>' +
@@ -44,18 +29,6 @@ function renderSettings() {
     '<div class="setrow"><span class="k">CDP 面板通道 <span class="d">' + (st.cdp && st.cdp.connected ? '已连接 · ' + esc(String(st.cdp.port)) : '未连接（用启动脚本拉起）') + '</span></span><span class="ctl"><button class="btn ghost" id="wd-s-inject">重新注入</button></span></div>' +
     '<div class="setrow"><span class="k">重启客户端 <span class="d">写入凭据/失效重登录时使用</span></span><span class="ctl"><button class="btn ghost" id="wd-s-restart">重启</button></span></div>' +
     '</div>';
-  // -- 实例家族 --
-  var instRows = (fam.instances || []).map(function(inst){
-    var cur = (state.instance || fam.selfId) === inst.id;
-    return '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(inst.label) + (cur ? ' <span class="tag t-cur">管理中</span>' : '') + '</b>' +
-      '<span class="d">' + (inst.running ? '运行中 · ' + esc(String(inst.accounts || 0)) + ' 账号 · ' + (inst.current || '未登录') : (inst.installed ? '未运行' : '未安装')) + '</span></span>' +
-      '<span class="ctl">' +
-      (inst.installed && !cur ? '<button class="btn ghost" data-imanage="' + esc(inst.id) + '">管理</button>' : '') +
-      (!inst.running && inst.installed ? '<button class="btn ghost" data-istart="' + esc(inst.id) + '">启动</button>' : '') +
-      '</span></div>';
-  }).join('');
-  var familySec = '<div class="group set">' + (instRows || '<div class="hint" style="padding:10px 12px">家族状态获取失败</div>') + '</div>' +
-    '<div class="hint" style="margin:6px 2px 2px">也可点面板头部的实例胶囊随时切换管理。</div>';
   // -- 关于 --
   var ru = state.update || {};
   var updBusy = ru.phase === 'checking' || ru.phase === 'downloading' || ru.phase === 'applying';
@@ -76,34 +49,6 @@ function renderSettings() {
     '<div class="hint">' + updHint + '</div>' +
     '<div style="display:flex;justify-content:space-between"><span>许可</span><b>AGPL-3.0 · 与官方无隶属</b></div>' +
     '<div class="hint">账号与配置全部在本机；不提供批量注册，多账号请使用自己合法持有的账号。</div></div></div>';
-  // -- 系统状态（能力自检降级提示 / 限流解封 / 今日活跃保活） --
-  var caps = d.caps || null, rl = d.rl || null, ka = d.ka || null;
-  var sysHtml = '';
-  if (caps && caps.items) {
-    var sSum = caps.summary || {};
-    var abnormal = (caps.items || []).filter(function(i){ return i.status !== 'ok'; });
-    sysHtml += '<div class="setrow"><span class="k">能力自检 <span class="d">' + esc('正常 ' + (sSum.ok || 0) + ' · 降级 ' + (sSum.degraded || 0) + ' · 不可用 ' + (sSum.down || 0)) + '</span></span><span class="ctl"><span class="tag ' + ((sSum.degraded || sSum.down) ? 't-g' : 't-ok') + '">' + ((sSum.degraded || sSum.down) ? '有降级' : '正常') + '</span></span></div>';
-    abnormal.forEach(function(i){
-      sysHtml += '<div class="setrow"><span class="k"><b style="font-size:12px">' + esc(i.label) + '</b><span class="d">' + esc(i.detail) + '</span></span><span class="ctl"><span class="tag ' + (i.status === 'down' ? 't-g' : '') + '">' + esc(i.status) + '</span></span></div>';
-    });
-  }
-  var rlItems = (rl && rl.items) ? rl.items : [];
-  if (rlItems.length) {
-    rlItems.slice(0, 5).forEach(function(r){
-      var when = r.resetAt ? new Date(r.resetAt).toLocaleString('zh-CN', { hour12: false }) : '未知';
-      sysHtml += '<div class="setrow"><span class="k"><b style="font-size:12px">限流 · ' + esc(r.modelName || r.modelId) + '</b><span class="d">' + esc('code ' + r.reasonCode + (r.global ? ' · 模型全局' : '')) + ' · 预计解封 ' + esc(when) + (r.remainingMin != null ? esc('（剩 ' + r.remainingMin + ' 分钟）') : '') + '</span></span><span class="ctl"><span class="tag t-g">' + esc(r.remainingMin != null ? r.remainingMin + 'm' : '限流') + '</span></span></div>';
-    });
-  } else if (rl) {
-    sysHtml += '<div class="setrow"><span class="k">模型限流 <span class="d">当前无活跃限流记录</span></span><span class="ctl"><span class="tag t-ok">正常</span></span></div>';
-  }
-  if (ka) {
-    var todayKa = ka.today || {};
-    var actN = Object.keys(todayKa).filter(function(k){ return todayKa[k] && todayKa[k].active === true; }).length;
-    var kaN = Object.keys(todayKa).length;
-    sysHtml += '<div class="setrow"><span class="k">今日活跃 <span class="d">' + esc(ka.lastRun ? '最近一轮 ' + new Date(ka.lastRun).toLocaleString('zh-CN', { hour12: false }) : '尚未执行活跃保活') + '</span></span><span class="ctl"><span class="tag ' + (kaN && actN < kaN ? '' : 't-ok') + '">' + esc(actN + (kaN ? ' / ' + kaN : '')) + '</span></span></div>';
-  }
-  if (!sysHtml) sysHtml = '<div class="hint" style="padding:10px 12px">系统状态暂不可用</div>';
-
   // -- 授权（仅构建启用激活门时显示；fail-open 构建无此区块） --
   var lic = state.license;
   var licSec = '';
@@ -113,11 +58,9 @@ function renderSettings() {
     '</div>';
   }
   bodyEl.innerHTML =
-    '<div class="sh" style="margin:2px 2px 8px">通用</div>' + general +
+    '<div class="sh" style="margin:2px 2px 8px">通用 <span class="sub">自动化开关见「自动化」Tab</span></div>' + general +
     (licSec ? '<div class="sh" style="margin:13px 2px 8px">授权</div>' + licSec : '') +
-    '<div class="sh" style="margin:13px 2px 8px">系统状态 <span class="sub">能力自检 · 限流 · 活跃保活</span></div><div class="group set">' + sysHtml + '</div>' +
     '<div class="sh" style="margin:13px 2px 8px">客户端</div>' + client +
-    '<div class="sh" style="margin:13px 2px 8px">WorkBuddy 家族 <span class="sub">多实例管理与切换</span></div>' + familySec +
     '<div class="sh" style="margin:13px 2px 8px">邀请好友</div>' +
     '<div class="group"><div style="padding:11px 12px">' +
       '<div style="display:flex;gap:10px;align-items:flex-start">' +
@@ -163,63 +106,9 @@ function renderSettings() {
     toast('已恢复切换与停用确认提示', true);
     renderSettings();
   });
-  q('#wd-s-auto').addEventListener('click', function(){
-    if (!cfg.autoCheckin && licLocked()) { licNudge('自动签到'); return; }
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoCheckin: !cfg.autoCheckin }) })
-      .then(function(r){ state.settings.config = r.config; toast(r.config.autoCheckin ? '自动签到已开启' : '自动签到已关闭', true); renderSettings(); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-tick').addEventListener('change', function(){
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ tickMinutes: Number(this.value) }) })
-      .then(function(r){ state.settings.config = r.config; toast('巡签节奏已更新', true); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-gate').addEventListener('change', function(){
-    var v = this.value.trim();
-    if (v && !/^\d{1,2}:\d{2}$/.test(v)) { toast('格式应为 HH:MM', false); return; }
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ checkinAfter: v }) })
-      .then(function(r){ state.settings.config = r.config; toast('签到门控已保存', true); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-rsw').addEventListener('click', function(){
-    if (!cfg.autoRewardsSweep && licLocked()) { licNudge('奖励巡收'); return; }
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoRewardsSweep: !cfg.autoRewardsSweep }) })
-      .then(function(r){ state.settings.config = r.config; toast(r.config.autoRewardsSweep ? '奖励巡收已开启' : '奖励巡收已关闭', true); renderSettings(); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-asw').addEventListener('click', function(){
-    if (!cfg.autoSwitch && licLocked()) { licNudge('自动切号'); return; }
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoSwitch: !cfg.autoSwitch }) })
-      .then(function(r){ state.settings.config = r.config; toast(r.config.autoSwitch ? '自动切号已开启' : '自动切号已关闭', true); renderSettings(); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-aswcd').addEventListener('change', function(){
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoSwitchCooldownSec: Number(this.value) }) })
-      .then(function(r){ state.settings.config = r.config; toast('切号冷却已更新', true); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
   q('#wd-s-keep').addEventListener('change', function(){
     api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ keepLimit: Number(this.value) }) })
       .then(function(r){ state.settings.config = r.config; toast('会话保留条数已更新', true); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-tk').addEventListener('click', function(){
-    if (cfg.autoTokenRefresh === false && licLocked()) { licNudge('令牌保活'); return; }
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoTokenRefresh: cfg.autoTokenRefresh === false }) })
-      .then(function(r){ state.settings.config = r.config; toast(r.config.autoTokenRefresh ? '令牌保活已开启' : '令牌保活已关闭', true); renderSettings(); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-ka').addEventListener('click', function(){
-    if (!cfg.autoKeepalive && licLocked()) { licNudge('活跃保活'); return; }
-    if (!cfg.autoKeepalive && !confirm('开启活跃保活？每个账号每天会消耗一次模型调用用于云端会话激活。')) return;
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ autoKeepalive: cfg.autoKeepalive !== true }) })
-      .then(function(r){ state.settings.config = r.config; toast(r.config.autoKeepalive ? '活跃保活已开启' : '活跃保活已关闭', true); renderSettings(); })
-      .catch(function(e){ toast('失败：' + e.message, false); });
-  });
-  q('#wd-s-cwd').addEventListener('click', function(){
-    if (!cfg.repairDirs && licLocked()) { licNudge('工作目录修复'); return; }
-    api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ repairDirs: cfg.repairDirs !== true }) })
-      .then(function(r){ state.settings.config = r.config; toast(r.config.repairDirs ? '工作目录修复已开启' : '工作目录修复已关闭', true); renderSettings(); })
       .catch(function(e){ toast('失败：' + e.message, false); });
   });
   q('#wd-s-inject').addEventListener('click', function(){
@@ -240,18 +129,6 @@ function renderSettings() {
     api('/api/license/clear', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ confirm:true }) })
       .then(function(r){ state.license = r; toast('已清除激活状态', true); renderSettings(); })
       .catch(function(e){ toast(e.message, false); });
-  });
-  bodyEl.querySelectorAll('[data-imanage]').forEach(function(b){
-    b.addEventListener('click', function(){ switchInstance(b.dataset.imanage, null); });
-  });
-  bodyEl.querySelectorAll('[data-istart]').forEach(function(b){
-    b.addEventListener('click', function(){
-      if (licLocked()) { licNudge('多实例管理'); return; }
-      b.disabled = true; b.textContent = '启动中…';
-      api('/api/family/start', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ id:b.dataset.istart }) })
-        .then(function(){ toast('实例已启动', true); state.settings = null; renderSettings(); })
-        .catch(function(e){ b.disabled = false; b.textContent = '启动'; toast('启动失败：' + e.message, false); });
-    });
   });
 }
 
@@ -318,20 +195,81 @@ function renderKeep() {
   });
 }
 
-/* ---------------- 自动化 Tab：自动签到调度器 ---------------- */
+/* ---------------- 自动化 Tab：调度器 / 定时签到 / 自动执行策略 ---------------- */
 function loadAuto() {
   var ep = state.epoch;
-  return api('/api/scheduler').then(function(d){ if (ep !== state.epoch) return; state.auto = d; })
-    .catch(function(e){ if (ep !== state.epoch) return; state.auto = { error: e.message }; });
+  return Promise.all([
+    api('/api/scheduler'),
+    api('/api/scheduled-checkin').catch(function(){ return null; }),
+    api('/api/config').catch(function(){ return {}; })
+  ]).then(function(rs){
+    if (ep !== state.epoch) return;
+    state.auto = rs[0];
+    state.autoSc = rs[1];
+    state.autoCfg = (rs[2] && rs[2].config) || {};
+  }).catch(function(e){ if (ep !== state.epoch) return; state.auto = { error: e.message }; });
+}
+function autoReload(){
+  state.auto = null; state.autoSc = null; state.autoCfg = null;
+  return loadAuto().then(renderAuto);
+}
+// 自动执行策略（原「设置 → 通用」）：与调度器同页，避免自动化开关散落
+function autoPolicyHtml(cfg){
+  return '<div class="group set">' +
+    '<div class="setrow"><span class="k">巡签节奏 <span class="d">自动签到与健康巡检的拍间隔</span></span><span class="ctl"><select id="wd-a-tick">' +
+      [3,5,10,15,30,60].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.tickMinutes) === v ? ' selected' : '') + '>每 ' + v + ' 分钟</option>'; }).join('') + '</select></span></div>' +
+    '<div class="setrow"><span class="k">签到门控 <span class="d">当日到点后才开签（本地时区）</span></span><span class="ctl"><input id="wd-a-gate" placeholder="HH:MM" value="' + esc(String(cfg.checkinAfter || '')) + '" style="width:76px"></span></div>' +
+    '<div class="setrow"><span class="k">奖励巡收 <span class="d">每拍自动接取任务/领取奖励/兑换档位/旅行领取/抽奖</span></span><span class="ctl"><button class="btn ghost" id="wd-a-rsw">' + (cfg.autoRewardsSweep ? '已开启' : '已关闭') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">令牌主动保活 <span class="d">到期前静默刷新令牌，减少「令牌失效→重新登录」</span></span><span class="ctl"><button class="btn ghost" id="wd-a-tk">' + (cfg.autoTokenRefresh !== false ? '已开启' : '已关闭') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">活跃保活 <span class="d">云端会话激活刷当日活跃（每账号每日消耗一次模型调用）</span></span><span class="ctl"><button class="btn ghost" id="wd-a-ka">' + (cfg.autoKeepalive === true ? '已开启' : '已关闭') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">工作目录修复 <span class="d">重建被删的会话工作目录（只建目录，不改会话内容）</span></span><span class="ctl"><button class="btn ghost" id="wd-a-cwd">' + (cfg.repairDirs === true ? '已开启' : '已关闭') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">自动切号 <span class="d">当前账号失效/积分耗尽时自动切到最优健康账号（sticky 账号不替换）</span></span><span class="ctl"><button class="btn ghost" id="wd-a-asw">' + (cfg.autoSwitch ? '已开启' : '已关闭') + '</button></span></div>' +
+    '<div class="setrow"><span class="k">切号冷却 <span class="d">两次自动切号的最小间隔</span></span><span class="ctl"><select id="wd-a-aswcd">' +
+      [60,300,900,1800].map(function(v){ return '<option value="' + v + '"' + (Number(cfg.autoSwitchCooldownSec) === v ? ' selected' : '') + '>' + (v / 60) + ' 分钟</option>'; }).join('') + '</select></span></div>' +
+    '</div>';
+}
+function bindAutoPolicy(cfg){
+  var q = function(s){ return bodyEl.querySelector(s); };
+  var set = function(patch, msg){
+    return api('/api/config', { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(patch) })
+      .then(function(r){ state.autoCfg = r.config; toast(msg, true); autoReload(); })
+      .catch(function(e){ toast('失败：' + e.message, false); });
+  };
+  var btn = function(id, key, label, cur, lockName, confirmMsg){
+    var b = q(id); if (!b) return;
+    b.addEventListener('click', function(){
+      var next = !cur, p = {}; p[key] = next;
+      if (next && lockName && licLocked()) { licNudge(lockName); return; }
+      if (next && confirmMsg && !confirm(confirmMsg)) return;
+      b.disabled = true;
+      set(p, label + (next ? '已开启' : '已关闭'));
+    });
+  };
+  var sel = function(id, key, msg, numeric){
+    var e = q(id); if (!e) return;
+    e.addEventListener('change', function(){
+      var p = {}, v = numeric ? Number(this.value) : this.value.trim(); p[key] = v;
+      if (key === 'checkinAfter' && v && !/^\d{1,2}:\d{2}$/.test(v)) { toast('格式应为 HH:MM', false); return; }
+      set(p, msg);
+    });
+  };
+  sel('#wd-a-tick', 'tickMinutes', '巡签节奏已更新', true);
+  sel('#wd-a-gate', 'checkinAfter', '签到门控已保存', false);
+  btn('#wd-a-rsw', 'autoRewardsSweep', '奖励巡收', cfg.autoRewardsSweep === true, '奖励巡收');
+  btn('#wd-a-tk', 'autoTokenRefresh', '令牌保活', cfg.autoTokenRefresh !== false, '令牌保活');
+  btn('#wd-a-ka', 'autoKeepalive', '活跃保活', cfg.autoKeepalive === true, '活跃保活', '开启活跃保活？每个账号每天会消耗一次模型调用用于云端会话激活。');
+  btn('#wd-a-cwd', 'repairDirs', '工作目录修复', cfg.repairDirs === true, '工作目录修复');
+  btn('#wd-a-asw', 'autoSwitch', '自动切号', cfg.autoSwitch === true, '自动切号');
+  sel('#wd-a-aswcd', 'autoSwitchCooldownSec', '切号冷却已更新', true);
 }
 function renderAuto() {
   if (state.tab !== 'auto') return;
-  if (state.auto && state.auto.error) { renderLoadError(state.auto.error, function(){ state.auto = null; loadAuto().then(renderAuto); }); return; }
-  if (!state.auto) {
-    bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">加载调度器状态…</div></div>';
+  if (state.auto && state.auto.error) { renderLoadError(state.auto.error, function(){ autoReload(); }); return; }
+  if (!state.auto || !state.autoCfg) {
+    bodyEl.innerHTML = '<div class="empty"><span class="spin"></span> <div style="margin-top:8px">加载自动化状态…</div></div>';
     loadAuto().then(renderAuto); return;
   }
-  var d = state.auto;
+  var d = state.auto, sc = state.autoSc || {}, cfg = state.autoCfg || {};
   var autoLocked = d.pro === false; // scheduler.status 返回 pro 字段；未激活时开关引导激活，「立即执行」仅签到阶段免费
   var today = d.today || { total: 0, ok: 0, failed: 0, accounts: [] };
   var rows = (today.accounts || []).map(function(a){
@@ -354,8 +292,9 @@ function renderAuto() {
   bodyEl.innerHTML =
     '<div class="sec-h"><span class="sec-t">自动签到 <b>' + (d.enabled ? '已开启' : '已关闭') + '</b>' + (autoLocked ? PROCHIP : '') + '</span>' +
     '<span class="sec-a"><button class="btn ghost" id="wd-auto-toggle">' + (d.enabled ? '关闭' : '开启') + '</button>' +
-    '<button class="btn ghost" id="wd-auto-run">立即执行</button></span></div>' +
-    '<div class="runway" style="margin-bottom:12px">' +
+    '<button class="btn ghost" id="wd-auto-run">立即执行</button><button class="btn ghost" id="wd-auto-refresh">刷新</button></span></div>' +
+    '<div class="sh" style="margin:2px 2px 8px">调度器 <span class="sub">常驻拍 · 官方 API 直调</span></div>' +
+    '<div class="runway" style="margin-bottom:10px">' +
     '<div class="r"><span class="t">节奏</span>每 ' + esc(String(Math.round(d.tickMinutes || 15))) + ' 分钟一拍 · 启动后自动首轮 · 每账号每日幂等</div>' +
     '<div class="r"><span class="t">上轮</span>' + (d.lastRun ? esc(fmtTime(d.lastRun)) + '（' + esc(d.lastTrigger === 'manual' ? '手动' : d.lastTrigger === 'boot' ? '启动' : '定时') + '）' : '尚未执行') + '</div>' +
     '<div class="r"><span class="t">今日</span>已签 <b class="num">' + esc(String(today.ok)) + '</b> / ' + esc(String(today.total)) + (today.failed ? '　<span class="errc">失败 ' + esc(String(today.failed)) + '</span>' : '') + '</div>' +
@@ -364,7 +303,17 @@ function renderAuto() {
       (swErrs.length ? '　<span class="errc">异常 ' + esc(String(swErrs.length)) + '</span>' : '') + '</div>' +
     swErrHtml + '</div>' +
     '<div class="group">' + (rows || '<div class="empty" style="padding:14px">池内暂无启用账号</div>') + '</div>' +
-    '<div class="hint" style="margin-top:11px">奖励巡收（任务接取/领取、档位兑换、旅行、盲盒、抽奖）随每拍自动执行；令牌保活、活跃保活、防休眠与自启在「系统」页管理。全程纯 HTTP 直调官方 API，不做任何页面操作。</div>';
+    '<div class="sh" style="margin:13px 2px 8px">定时签到 <span class="sub">两条路径 · 每天 09:05 · 本机默认开启</span></div>' +
+    '<div class="group set">' +
+      sysRow('系统定时签到', (sc.at || '09:05') + (sc.platformKind ? ' · ' + esc(sc.platformKind) : '') + ' · daemon 挂掉仍可补签 · 凭据不出本机',
+        { text: sc.enabled ? '已开启' : '未开启', cls: sc.enabled ? 't-ok' : 't-warn' }, '定时签到:' + (sc.enabled ? '关闭' : '开启')) +
+      sysRow('云端定时签到', '默认关闭 · GitHub Actions 每日 09:05 · 点击查看使用说明',
+        { text: '可选' }, '使用说明') +
+    '</div>' +
+    '<div class="hint" style="margin:6px 2px 2px">本机路径由 launchd / systemd / 任务计划程序按点拉起，不依赖 daemon；云端路径需仓库 Secret、凭据会离开本机，配置步骤点「使用说明」。</div>' +
+    '<div class="sh" style="margin:13px 2px 8px">自动执行策略 <span class="sub">调度器每拍执行的行为</span></div>' +
+    autoPolicyHtml(cfg) +
+    '<div class="hint" style="margin-top:11px">令牌保活、活跃保活、防休眠与自启的运行状态在「系统」页查看；全程纯 HTTP 直调官方 API，不做任何页面操作。</div>';
   var q = function(sel){ return bodyEl.querySelector(sel); };
   if (q('#wd-auto-toggle')) q('#wd-auto-toggle').addEventListener('click', function(){
     if (autoLocked) { licNudge('自动签到'); return; }
@@ -375,9 +324,14 @@ function renderAuto() {
   if (q('#wd-auto-run')) q('#wd-auto-run').addEventListener('click', function(){
     var b = q('#wd-auto-run'); b.disabled = true; b.textContent = '执行中…';
     api('/api/scheduler/run', { method:'POST' })
-      .then(function(r){ state.auto = null; loadAuto().then(renderAuto); toast('巡签一轮完成：成功 ' + (r.success || 0) + ' · 已签 ' + (r.skippedAlready || 0) + ' · 失败 ' + (r.failed || 0), (r.failed || 0) === 0); })
+      .then(function(r){ autoReload(); toast('巡签一轮完成：成功 ' + (r.success || 0) + ' · 已签 ' + (r.skippedAlready || 0) + ' · 失败 ' + (r.failed || 0), (r.failed || 0) === 0); })
       .catch(function(e){ b.disabled = false; b.textContent = '立即执行'; toast('执行失败：' + e.message, false); });
   });
+  if (q('#wd-auto-refresh')) q('#wd-auto-refresh').addEventListener('click', autoReload);
+  bodyEl.querySelectorAll('[data-sys]').forEach(function(b){
+    b.addEventListener('click', function(){ sysAction(b.dataset.sys, b, autoReload); });
+  });
+  bindAutoPolicy(cfg);
 }
 
 /* ---------------- 成长 Tab：签到 / 连续 / 积分 / 任务（官方 API 直查） ---------------- */

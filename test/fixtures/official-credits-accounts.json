@@ -1,0 +1,48 @@
+{
+  "contract": "official-credits-accounts",
+  "note": "脱敏合成 fixture，非真实账号数据；金额同时含 JSON 数字与十进制字符串",
+  "payload": {
+    "Response": {
+      "Data": {
+        "TotalCount": 3,
+        "TotalDosage": 872,
+        "Accounts": [
+          {
+            "CapacityUnit": "credits",
+            "CapacityRemain": 100,
+            "CapacitySize": 200,
+            "DeductionEndTime": "2027-01-03T00:00:00Z",
+            "PackageName": "基础包",
+            "PackageCode": "plan_base",
+            "SubProductCode": ""
+          },
+          {
+            "CapacityUnit": "credits",
+            "CapacityRemain": "35.00000001",
+            "CapacitySize": "40",
+            "DeductionEndTime": "2027-01-01T00:00:00Z",
+            "PackageName": "活动赠送",
+            "PackageCode": "benefit",
+            "SubProductCode": ""
+          },
+          {
+            "CapacityUnit": "credits",
+            "CapacityRemain": 500,
+            "CapacitySize": 500,
+            "DeductionEndTime": "2027-01-10T00:00:00Z",
+            "PackageName": "个人体验版",
+            "PackageCode": "trial",
+            "SubProductCode": "sp_tcaca_codebuddy_ide"
+          }
+        ]
+      }
+    }
+  },
+  "expect": {
+    "shape": "accounts",
+    "credits": 635.00000001,
+    "clientCredits": 135.00000001,
+    "trialCredits": 500,
+    "segments": 3
+  }
+}

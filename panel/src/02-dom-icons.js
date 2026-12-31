@@ -35,6 +35,7 @@ ICONS.key = '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke=
 ICONS.lock = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="10.5" width="14" height="9.5" rx="2.2"/><path d="M8.5 10.5V7.8a3.5 3.5 0 0 1 7 0v2.7"/></svg>';
 // Pro 锁标（内联 SVG：客户端 Chromium 会把 ✦/🔒 等特殊字形回退成超大字，图标一律 SVG）
 var PROCHIP = '<span class="prochip">' + ICONS.lock + 'Pro</span>';
+ICONS.wechat = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M9.2 3.5C5.2 3.5 2 6.2 2 9.6c0 1.9 1 3.6 2.7 4.7l-.7 2.2 2.5-1.2c.8.2 1.7.4 2.7.4.3 0 .6 0 .9-.1A5.9 5.9 0 0 1 8.3 13c0-3.2 3-5.8 6.8-5.8h.5C14.6 4.6 12.1 3.5 9.2 3.5Zm-2.5 4a1 1 0 1 1 0 2 1 1 0 0 1 0-2Zm5 0a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/><path d="M22 14.4c0-2.8-2.7-5.1-6.1-5.1s-6.1 2.3-6.1 5.1 2.7 5.1 6.1 5.1c.7 0 1.4-.1 2-.3l2 1-.5-1.8c1.6-.9 2.6-2.3 2.6-4.1Zm-8.3-1.4a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Zm4.4 0a.85.85 0 1 1 0 1.7.85.85 0 0 1 0-1.7Z"/></svg>';
 var PUB_NAME = '科技毒瘤君';
 var LIC_KEYWORD = 'WD';
 // 公众号二维码（33×33 模块，内联 SVG；由 scripts 层从公众号卡片解码重编码，改码需同步更新）
@@ -52,7 +53,7 @@ var TABS = [
 ];
 
 var state = { open:false, tab:'accounts', accounts:[], current:null, loaded:false, conn:false,
-  keep:null, auto:null, growth:null, models:null, usage:null, system:null, usageDays:7,
+  keep:null, auto:null, autoSc:null, autoCfg:null, growth:null, models:null, usage:null, system:null, usageDays:7,
   freeQuota:null, freeQuotaFlight:null, freeQuotaTried:false, fqHealAt:0, fqOpen:false, viewKey:null,
   instance:null, family:null, settings:null, instMenuOpen:false, epoch:0, license:null,
   refreshing:null, lastForceAt:0, update:null, updateNotified:null, updateTask:null, updatePoll:null };

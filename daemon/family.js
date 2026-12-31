@@ -12,13 +12,11 @@ const pp = require('./platform-paths.js');
 
 const DAEMON_FILE = path.join(__dirname, 'daemon.js');
 
-// 内置家族注册表（跨平台路径由 platform-paths 解析；应用/登录文件存在才视为已安装）
-const BUILTIN = [
-  { id: 'workbuddy-cn', label: 'WorkBuddy CN', appName: 'WorkBuddy', apiPort: 47832, cdpPort: 9222 },
-  { id: 'codebuddy-cn', label: 'CodeBuddy CN', appName: 'CodeBuddy', apiPort: 47834, cdpPort: 9224 },
-  { id: 'workbuddy-ai', label: 'WorkBuddy AI', appName: 'WorkBuddy AI', apiPort: 47836, cdpPort: 9225 },
-  { id: 'codebuddy-ai', label: 'CodeBuddy AI', appName: 'CodeBuddy AI', apiPort: 47835, cdpPort: 9227 },
-].map((e) => ({
+// 内置家族注册表：client-profiles.js 的 desktop 类实例（仅 WorkBuddy / CodeBuddy 的 CN / AI 四个），
+// 跨平台路径由 platform-paths 解析；应用/登录文件存在才视为已安装。
+const BUILTIN = require('./client-profiles.js').DESKTOP.map((p) => ({
+  id: p.id, label: p.label, appName: p.appName, apiPort: p.apiPort, cdpPort: p.cdpPort,
+})).map((e) => ({
   ...e,
   appBin: pp.appBinCandidates(e.id).find((p) => fs.existsSync(p)) || pp.appBinCandidates(e.id)[0] || '',
   authFile: pp.authFileFor(e.id),

@@ -1,0 +1,31 @@
+{
+  "contract": "official-checkin-status",
+  "note": "脱敏合成签到活动状态响应；覆盖布尔、字符串与未知形状",
+  "cases": [
+    {
+      "name": "signed-boolean",
+      "payload": { "checked_in": true, "streak_days": 7, "today_credit": 10 },
+      "expect": { "recognized": true, "isSigned": true, "streakDays": 7, "credits": 10 }
+    },
+    {
+      "name": "signed-string",
+      "payload": { "data": { "is_signed": "true", "continuous_days": "3" } },
+      "expect": { "recognized": true, "isSigned": true, "streakDays": 3 }
+    },
+    {
+      "name": "status-word",
+      "payload": { "status": "CLAIMED" },
+      "expect": { "recognized": true, "isSigned": true }
+    },
+    {
+      "name": "unsigned",
+      "payload": { "checked_in": false },
+      "expect": { "recognized": true, "isSigned": false }
+    },
+    {
+      "name": "unknown-shape",
+      "payload": { "foo": "bar" },
+      "expect": { "recognized": false, "isSigned": false }
+    }
+  ]
+}

@@ -22,19 +22,12 @@ const WIN_PROC_TTL_MS = 15000;
 let winProcCache = { at: 0, bins: [] };
 let winRegCache = { at: 0, dirs: [] };
 
-const PROFILES = {
-  'workbuddy-cn': { match: (n) => /workbuddy/i.test(n) && !/\bAI\b|workbuddy\s*ai|workbuddyai/i.test(n), label: 'WorkBuddy CN' },
-  'workbuddy-ai': { match: (n) => /workbuddy\s*ai|workbuddyai/i.test(n), label: 'WorkBuddy AI' },
-  'codebuddy-cn': { match: (n) => /codebuddy/i.test(n) && !/\bAI\b|codebuddy\s*ai|codebuddyai/i.test(n), label: 'CodeBuddy CN' },
-  'codebuddy-ai': { match: (n) => /codebuddy\s*ai|codebuddyai/i.test(n), label: 'CodeBuddy AI' },
-};
+// WorkBuddy 家族 4 实例注册表（CN/AI × WorkBuddy/CodeBuddy），顺序即匹配优先级
+const cp = require('./client-profiles.js');
+const PROFILES = Object.fromEntries(cp.PROFILES.map((p) => [p.id, { match: p.match, label: p.label, kind: p.kind }]));
 
 function hintProfile(name, bin) {
-  const n = String(name || '') + ' ' + String(bin || '');
-  for (const id of ['workbuddy-ai', 'codebuddy-ai', 'codebuddy-cn', 'workbuddy-cn']) {
-    if (PROFILES[id].match(n)) return id;
-  }
-  return null;
+  return cp.hintProfile(String(name || '') + ' ' + String(bin || ''));
 }
 
 function macBundleBin(appPath) {
@@ -256,7 +249,7 @@ function scanDir(dir, out, seen) {
     const full = path.join(dir, e.name);
     if (process.platform === 'darwin') {
       if (!e.isDirectory() || !e.name.endsWith('.app')) continue;
-      if (!/workbuddy|codebuddy/i.test(e.name)) continue;
+      if (!cp.anyMatch(e.name)) continue;
       // 工具自身的 .app（CFBundleExecutable=launch）不是官方客户端：排除后可避免 daemon 把启动器当客户端重启
       try {
         const ownPlist = fs.readFileSync(path.join(full, 'Contents', 'Info.plist'), 'utf8');
@@ -279,12 +272,7 @@ function discoverApps() {
     scanDir('/Applications', out, seen);
     scanDir(path.join(os.homedir(), 'Applications'), out, seen);
     // 常见兜底（若扫描目录无权限）
-    const fallbacks = [
-      ['/Applications/WorkBuddy.app', 'WorkBuddy', 'workbuddy-cn'],
-      ['/Applications/WorkBuddy AI.app', 'WorkBuddy AI', 'workbuddy-ai'],
-      ['/Applications/CodeBuddy.app', 'CodeBuddy', 'codebuddy-cn'],
-      ['/Applications/CodeBuddy AI.app', 'CodeBuddy AI', 'codebuddy-ai'],
-    ];
+    const fallbacks = cp.DESKTOP.map((p) => [path.join('/Applications', `${p.appName}.app`), p.appName, p.id]);
     for (const [appPath, name, profile] of fallbacks) {
       const bin = macBundleBin(appPath);
       if (bin && !seen.has(bin)) { seen.add(bin); out.push({ name, appPath, bin, profile }); }

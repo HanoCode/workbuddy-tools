@@ -165,6 +165,14 @@ server.on('error', (e) => { log('boot', `端口监听失败: ${e.message}`); pro
 
 // ---- 自动签到调度器（每日自动；面板不设手动签到入口） ----
 scheduler.start();
+// 系统定时签到默认开启：首次启动自动安装系统任务（launchd/systemd/schtasks），凭据不出本机。
+// 用户显式关闭后 decided=true，后续启动不再拉起。
+require('./scheduled-checkin.js').ensureDefault()
+  .then((r) => {
+    if (r && r.ok) log('schedcheckin', `首次启动默认开启检查：${r.skipped || (r.enabled ? '已开启 09:05' : '未开启')}`);
+    else if (r && r.ok === false) log('schedcheckin', `首次默认开启未成功：${r.error || '未知原因'}（下次启动重试）`);
+  })
+  .catch((e) => log('schedcheckin', `默认开启检查失败: ${e.message}`));
 // GitHub Releases 自动检查更新（启动 20s 后首查，之后每 6 小时；只写缓存，下载/应用由面板点击触发）
 releaseUpdater.start();
 // 自动更新联动：scheduler 发现可自动应用的新版本后回调（watchdog 在跑时退出由它拉起新版）

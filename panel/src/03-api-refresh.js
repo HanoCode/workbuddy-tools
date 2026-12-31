@@ -73,7 +73,9 @@ root.innerHTML = '<style>' + CSS + '</style>' +
       '<button class="ibtn" id="wd-close" data-tip="收起">' + ICONS.x + '</button></span></div>' +
     '<div class="ptabs" id="wd-tabs"></div>' +
     '<div class="pb" id="wd-body"></div>' +
-    '<div class="pfoot"><span class="hint" id="wd-site"></span>' +
+    '<div class="pfoot"><button class="pub-link" id="wd-pub" data-tip="查看公众号二维码">' +
+      '<span class="picon">' + ICONS.wechat + '</span>' +
+      '<span class="ptxt">关注微信公众号【<b>' + esc(PUB_NAME) + '</b>】，获取更多工具和资讯</span></button>' +
       '<button class="btn full" id="wd-add-foot">' + ICONS.plus + ' 登录新账号</button></div>' +
   '</div>';
 
@@ -96,6 +98,22 @@ root.querySelector('#wd-update').addEventListener('click', onUpdateClick);
 root.querySelector('#wd-inst').addEventListener('click', function(){ toggleInstMenu(); });
 loadFamily().then(updateInstChip).catch(function(){}); // 头部实例胶囊初始化
 root.querySelector('#wd-add-foot').addEventListener('click', function(){ oauthFlow(); });
+root.querySelector('#wd-pub').addEventListener('click', openPubModal);
+
+function openPubModal() {
+  openModal(
+    '<span class="pub-ic">' + ICONS.wechat + '</span>关注微信公众号 · ' + esc(PUB_NAME),
+    '<div class="pub-modal">' +
+      '<div class="pub-qr">' + LIC_QR_SVG + '</div>' +
+      '<div class="pub-name">微信扫码关注 <b>' + esc(PUB_NAME) + '</b></div>' +
+      '<div class="pub-desc">获取更多工具和资讯，第一时间获取更新与实用技巧</div>' +
+      '<div class="pub-code">发送关键词 <b>' + esc(LIC_KEYWORD) + '</b> 可获取验证码，解锁自动化功能</div>' +
+    '</div>',
+    '<button class="btn pri" id="wd-pub-ok">知道了</button>'
+  );
+  var ok = root.querySelector('#wd-pub-ok');
+  if (ok) ok.addEventListener('click', closeModal);
+}
 
 // 邀请好友：复制/打开（事件委托，设置页任意重渲染后仍生效）
 root.addEventListener('click', function(e){
@@ -241,9 +259,6 @@ function updateConn(ok){
   var s = root.querySelector('#wd-stat');
   s.className = 'pstat' + (ok ? '' : ' off');
   root.querySelector('#wd-stat-t').textContent = ok ? '已连接' : '未连接';
-  var site = root.querySelector('#wd-site');
-  var d = state.current && state.current.domain;
-  site.textContent = d ? '当前站点 · ' + d : '';
 }
 refreshTimer = setInterval(function(){ if (state.open) refresh(); }, 30000);
 // 后台定期取 daemon 的更新状态（daemon 每 30 分钟回源 GitHub）：有新版本时图标亮起并提示

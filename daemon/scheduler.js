@@ -150,6 +150,8 @@ async function runOnce(trigger = 'tick') {
       try { await require('./credit-ledger.js').record(accounts.map((a) => a.uid), { reason: trigger }); }
       catch (e) { log('ledger', `总账记录异常: ${e.message}`); }
     }
+    // 限流恢复实证只读巡检（30min 低频；不依赖 CDP 注入，扫描本地会话日志，绝不写官方库）
+    try { await require('./ratelimit-scan.js').tick(); } catch (e) { log('ratelimit-scan', `巡检异常: ${e.message}`); }
     // 官方只读端点指纹哨兵（低频 6h，结构变化/端点失效落状态，不推送）
     if (pro) {
       try {

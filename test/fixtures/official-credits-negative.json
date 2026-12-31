@@ -1,0 +1,53 @@
+{
+  "contract": "official-credits-negative",
+  "note": "脱敏合成负例：形状漂移必须被诊断，不允许静默吞掉后累加套餐",
+  "cases": [
+    {
+      "name": "unknown-kind",
+      "payload": {
+        "TotalCredits": 10,
+        "CreditGroups": [
+          { "Kind": "future_tier", "CycleTotalCapacity": 10, "CycleRemainCapacity": 10, "ExpireTime": "2027-01-04T00:00:00Z" }
+        ]
+      },
+      "expectShape": "groups",
+      "expectUnknownKinds": ["future_tier"]
+    },
+    {
+      "name": "duplicate-group",
+      "payload": {
+        "TotalCredits": 20,
+        "CreditGroups": [
+          { "Kind": "benefit", "CycleTotalCapacity": 10, "CycleRemainCapacity": 10 },
+          { "Kind": "benefit", "CycleTotalCapacity": 10, "CycleRemainCapacity": 10 }
+        ]
+      },
+      "expectDuplicated": ["benefit"]
+    },
+    {
+      "name": "malformed-expiry",
+      "payload": {
+        "TotalCredits": 10,
+        "CreditGroups": [
+          { "Kind": "plan_base", "CycleTotalCapacity": 10, "CycleRemainCapacity": 10, "ExpireTime": "不是时间" }
+        ]
+      },
+      "expectMalformed": 1
+    },
+    {
+      "name": "negative-amount",
+      "payload": {
+        "TotalCredits": -5,
+        "CreditGroups": [
+          { "Kind": "benefit", "CycleTotalCapacity": -5, "CycleRemainCapacity": -5 }
+        ]
+      },
+      "expectNegative": 1
+    },
+    {
+      "name": "unknown-shape",
+      "payload": { "somethingElse": { "foo": 1 } },
+      "expectShape": "scalar"
+    }
+  ]
+}

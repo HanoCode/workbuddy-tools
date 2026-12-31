@@ -32,24 +32,83 @@ function ensureDirs() {
   try { fs.chmodSync(DATA_DIR, 0o700); } catch (_) {}
 }
 
-// 轻量日志：超过 1MB 时截断保留尾部后重写（低频写，简单可靠）。
-// nohup 场景 stdout 已重定向到同一文件，因此非 TTY 时不再 console 输出（避免双写）。
+// ---- 运行日志：有界分片 + 出站脱敏 + 面板可读 ----
+// 借鉴 NextAgentX runtime_log.rs 的设计（仅设计，不复制代码）：
+//   · 永不失败：全部 IO 包 try/catch，日志旁路异常不得影响业务。
+//   · 有界：1MiB × 4 分片、7 天保留；轮转用 rename（原子），不做读-改-写，
+//     避免 watchdog 与 daemon 并发 append 同一文件时互相吞行。
+//   · 出站 redact：日志可能被贴进 issue，token / 密码 / JWT / 信封值一律脱敏。
+//   · 本机全路径允许出现在日志正文；对外诊断包仍不出现路径（分工不变）。
+const LOG_MAX_BYTES = 1024 * 1024;
+const LOG_SHARDS = 4;
+const LOG_KEEP_MS = 7 * 86400 * 1000;
 let logFile = null;
-function log(tag, msg) {
-  const line = `${new Date().toISOString()} [${tag}] ${msg}`;
+const shardPath = (i) => path.join(DATA_DIR, `daemon-lite.${i}.log`);
+
+const REDACT_RULES = [
+  [/Bearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, 'Bearer [REDACTED]'],
+  [/\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/g, '[REDACTED_JWT]'],
+  [/((?:token|password|passwd|secret|api[_-]?key|authorization|access[_-]?token|refresh[_-]?token|credential)\s*[:=]\s*)(["']?)([^\s"',;&]{6,})/gi, '$1$2[REDACTED]'],
+  [/(["']?(?:token|password|apiKey|accessToken|refreshToken|secret)["']?\s*:\s*["'])([^"']{6,})/gi, '$1[REDACTED]'],
+  [/([?&](?:token|key|secret|code|access_token)=)[^&\s]+/gi, '$1[REDACTED]'],
+];
+function redact(s) {
+  let out = String(s == null ? '' : s);
+  for (const [re, rep] of REDACT_RULES) out = out.replace(re, rep);
+  return out;
+}
+
+function rotateLog() {
+  try {
+    if (!logFile) logFile = path.join(DATA_DIR, 'daemon-lite.log');
+    const now = Date.now();
+    for (let i = LOG_SHARDS - 1; i >= 1; i--) {
+      const from = shardPath(i), to = shardPath(i + 1);
+      if (i + 1 > LOG_SHARDS - 1) { try { fs.unlinkSync(from); } catch (_) {} continue; }
+      try { if (fs.existsSync(from)) fs.renameSync(from, to); } catch (_) {}
+    }
+    try { fs.renameSync(logFile, shardPath(1)); } catch (_) {}
+    // 7 天保留：清理超期分片
+    for (let i = 1; i <= LOG_SHARDS; i++) {
+      try { const st = fs.statSync(shardPath(i)); if (now - st.mtimeMs > LOG_KEEP_MS) fs.unlinkSync(shardPath(i)); } catch (_) {}
+    }
+  } catch (_) {}
+}
+
+// 只追加，不重写；level 仅影响前缀（默认 info，保持既有行格式兼容）
+function log(tag, msg, level = 'info') {
+  const prefix = level && level !== 'info' ? `[${String(level).toUpperCase()}] ` : '';
+  const line = `${new Date().toISOString()} [${tag}] ${prefix}${redact(msg)}`;
   if (process.stderr.isTTY || process.stdout.isTTY) console.log(line);
   try {
     if (!logFile) logFile = path.join(DATA_DIR, 'daemon-lite.log');
-    // 追加写代替整文件读-改-写（watchdog.wlog 并发写同一文件，RMW 会互相吞行）；超 1MB 截断保留后半
-    try {
-      const st = fs.statSync(logFile);
-      if (st.size > 1024 * 1024) {
-        const tail = fs.readFileSync(logFile, 'utf8').slice(-512 * 1024);
-        atomicWrite(logFile, tail);
-      }
-    } catch (_) {}
+    try { const st = fs.statSync(logFile); if (st.size >= LOG_MAX_BYTES) rotateLog(); } catch (_) {}
     fs.appendFileSync(logFile, line + '\n');
   } catch (_) {}
+}
+
+// 面板/控制台只读入口：按「旧分片 → 当前」合并尾部 N 行；只回文件名，不回本机绝对路径
+function logFiles() {
+  if (!logFile) logFile = path.join(DATA_DIR, 'daemon-lite.log');
+  const out = [];
+  for (let i = LOG_SHARDS - 1; i >= 1; i--) { try { if (fs.existsSync(shardPath(i))) out.push(shardPath(i)); } catch (_) {} }
+  out.push(logFile);
+  return out;
+}
+function readLog({ lines = 200, tag, level } = {}) {
+  const n = Math.max(1, Math.min(2000, Number(lines) || 200));
+  const out = [];
+  for (const f of logFiles()) {
+    let text = '';
+    try { text = fs.readFileSync(f, 'utf8'); } catch (_) { continue; }
+    for (const l of text.split(/\r?\n/)) {
+      if (!l.trim()) continue;
+      if (tag && !l.includes(`[${tag}]`)) continue;
+      if (level && !l.includes(`[${String(level).toUpperCase()}]`)) continue;
+      out.push(redact(l)); // 二次脱敏：历史分片可能写于 redact 之前
+    }
+  }
+  return { ok: true, lines: out.slice(-n), count: Math.min(n, out.length), truncated: out.length > n, files: logFiles().map((f) => path.basename(f)) };
 }
 
 // 原子写：tmp → rename，可指定权限（默认 0600）
@@ -137,4 +196,4 @@ async function withUidLock(key, fn) {
 }
 function uidLockHeld(key) { return uidLocks.has(String(key || '')); }
 
-module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, atomicWrite, readJson, nodeFlags, parseNodeVer, nodeVersionIssue, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };
+module.exports = { IS_MAC, IS_WIN, IS_LINUX, appSupport, DATA_DIR, AUTH_FILE, extensionAuth, WB_ROOT_FALLBACK, ensureDirs, log, redact, readLog, rotateLog, atomicWrite, readJson, nodeFlags, parseNodeVer, nodeVersionIssue, sleep, sha8, nowStr, acquireInstanceLock, releaseInstanceLock, LOCK_FILE, withUidLock, uidLockHeld };

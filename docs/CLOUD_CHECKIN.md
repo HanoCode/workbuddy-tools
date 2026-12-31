@@ -8,11 +8,11 @@
 
 | | 本机系统定时签到（推荐） | 云端定时签到（本文件） |
 |---|---|---|
-| 命令 / 入口 | `wd schedcheckin install 9 5` 或面板「系统 → 系统定时签到」 | GitHub Actions cron `5 1 * * *`（09:05 UTC+8） |
+| 命令 / 入口 | `wd schedcheckin install 9 5` 或面板「自动化 → 定时签到 → 系统定时签到」（**默认开启**） | GitHub Actions cron `5 1 * * *`（09:05 UTC+8） |
 | 凭据位置 | 只在本机登录文件 | 复制到 GitHub Secrets，**离开本机** |
 | daemon 挂掉 | 仍可按点补签 | 不依赖本机 daemon |
 | 依赖 | launchd / systemd timer / schtasks | 拥有该 GitHub 仓库的 Settings 权限 |
-| 面板开关 | 有（系统页直接开/关） | **无**：生效点在仓库 Secret，面板只能「复制云端串」 |
+| 面板开关 | 有（自动化 Tab「定时签到」区直接开/关，首次启动自动开启） | **无**：生效点在仓库 Secret，面板只能看「使用说明」并「复制云端串」 |
 
 只要不希望凭据出本机，用左侧路径即可，功能等价。
 
@@ -28,7 +28,7 @@
    ```
    格式：`[{ "uid": "...", "token": "eyJ...", "domain": "可选" }]`（JSON 数组或 base64(JSON)）。
    `token` 为官方 access token（JWT，脚本从 `iss` 推 host），`uid` 仅用于日志展示且只打印前 8 位。
-   也可用面板：系统 Tab →「云端定时签到」→「复制云端串」（先弹风险确认，再写入剪贴板，页面不渲染明文）。
+   也可用面板：自动化 Tab →「定时签到」区 →「云端定时签到 / 使用说明」查看开启步骤，弹窗内点「复制云端串」（先弹风险确认，再写入剪贴板，页面不渲染明文）。
 
 2. **建 Secret**：仓库 **Settings → Secrets and variables → Actions → New repository secret**
    - Name：`WD_CLOUD_ACCOUNTS`

@@ -1,0 +1,57 @@
+{
+  "contract": "official-credits-groups",
+  "note": "脱敏合成 fixture，非真实账号数据；官方响应漂移后的 CreditGroups / Packages 形状",
+  "payload": {
+    "TotalCredits": "50.00000001",
+    "Packages": [
+      {
+        "PackageCode": "benefit",
+        "CycleTotalCapacity": "40",
+        "CycleUsedCapacity": "4.99999999",
+        "CycleRemainCapacity": "35.00000001",
+        "ExpireTime": "2027-01-02T00:00:00Z",
+        "TotalCount": 7
+      },
+      {
+        "PackageCode": "plan_base",
+        "CycleTotalCapacity": 15,
+        "CycleUsedCapacity": 0,
+        "CycleRemainCapacity": 15,
+        "ExpireTime": "2027-01-04T00:00:00Z",
+        "TotalCount": 1
+      }
+    ],
+    "CreditGroups": [
+      {
+        "Kind": "plan_base",
+        "CycleTotalCapacity": 15,
+        "CycleUsedCapacity": 0,
+        "CycleRemainCapacity": 15,
+        "ExpireTime": "2027-01-04T00:00:00Z",
+        "TotalCount": 1
+      },
+      {
+        "Kind": "benefit",
+        "CycleTotalCapacity": "40",
+        "CycleUsedCapacity": "4.99999999",
+        "CycleRemainCapacity": "35.00000001",
+        "ExpireTime": "2027-01-02T00:00:00Z",
+        "TotalCount": 7
+      },
+      {
+        "Kind": "model_exclusive",
+        "CycleTotalCapacity": 0,
+        "CycleUsedCapacity": 0,
+        "CycleRemainCapacity": 0,
+        "TotalCount": 0
+      }
+    ]
+  },
+  "expect": {
+    "shape": "groups",
+    "credits": 50.00000001,
+    "segments": 2,
+    "monthly": "plan_base",
+    "campaign": "benefit"
+  }
+}

@@ -31,6 +31,9 @@ for PLATFORM in $PLATFORMS; do
   cp -R "$DIR/bin" "$STAGE/bin"
   cp -R "$DIR/scripts" "$STAGE/scripts"
   cp "$DIR/package.json" "$DIR/README.md" "$DIR/README.en.md" "$DIR/LICENSE" "$STAGE/"
+  # 云端签到使用说明随包分发（README 与 CLI 均指向它；其余 docs 不进包）
+  mkdir -p "$STAGE/docs"
+  cp "$DIR/docs/CLOUD_CHECKIN.md" "$STAGE/docs/"
   find "$STAGE" \( -name "*.log" -o -name ".DS_Store" -o -name "*.pid" \) -delete 2>/dev/null || true
 
   # 平台根入口：Windows 用 .cmd；macOS/Linux 用 POSIX sh 包装

@@ -5,6 +5,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const pp = require('./platform-paths.js');
+const hostFailover = require('./host-failover.js');
 
 const WB_ROOT = pp.wbRoot();
 const DB_FILE = pp.dbFile();
@@ -135,41 +136,57 @@ async function officialJson(opts = {}) {
   if (!token && opts.uid) { try { token = await keyring.validTokenForUid(opts.uid); } catch (_) {} }
   if (opts.auth !== false && !token) return { ok: false, error: '无可用令牌', authFailed: true, code: 'no_token' };
   const host = String(opts.host || (token ? hostForToken(token, null) : null) || DEFAULT_HOST).replace(/\/+$/, '');
-  const candidates = Array.isArray(opts.endpoint) ? opts.endpoint : endpointsFor(opts.endpoint, opts.vars);
+  const endpoints = Array.isArray(opts.endpoint) ? opts.endpoint : endpointsFor(opts.endpoint, opts.vars);
+  const hosts = hostFailover.candidates(host, opts.failover !== false);
   const method = (opts.method || 'GET').toUpperCase();
   const timeoutMs = Number(opts.timeoutMs) || 12000;
   let last = { ok: false, error: '请求失败', code: 'query_failed' };
-  for (const ep of candidates) {
-    try {
-      const headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
-      if (token) headers.Authorization = 'Bearer ' + token;
-      if (opts.body !== undefined && opts.body !== null) headers['Content-Type'] = 'application/json';
-      const r = await fetch(host + ep, {
-        method,
-        headers,
-        body: opts.body === undefined || opts.body === null ? undefined : JSON.stringify(opts.body),
-        signal: AbortSignal.timeout(timeoutMs),
-      });
-      if (r.status === 404 || r.status === 405) { last = { ok: false, error: `HTTP ${r.status}`, code: 'not_found', http: r.status, endpoint: ep }; continue; }
-      let j = null; try { j = await r.json(); } catch (_) {}
-      const code = j && j.code !== undefined ? Number(j.code) : null;
-      const msg = String((j && (j.msg || j.message || j.error)) || '');
-      if (RATE_LIMIT_CODES.has(code)) {
-        reportRateLimit(opts.uid, j, ep);
-        return { ok: false, error: msg || ('限流 code=' + code), code, http: r.status, endpoint: ep, rateLimited: true };
+  // 外层主机（主入口 → 官方备用入口，最多切一次）；内层为既有路径级双前缀兜底
+  for (const h of hosts) {
+    let infra = false;
+    for (const ep of endpoints) {
+      try {
+        const headers = Object.assign({ Accept: 'application/json' }, opts.headers || {});
+        if (token) headers.Authorization = 'Bearer ' + token;
+        if (opts.body !== undefined && opts.body !== null) headers['Content-Type'] = 'application/json';
+        const r = await fetch(h + ep, {
+          method,
+          headers,
+          body: opts.body === undefined || opts.body === null ? undefined : JSON.stringify(opts.body),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        if (r.status === 404 || r.status === 405) { last = { ok: false, error: `HTTP ${r.status}`, code: 'not_found', http: r.status, endpoint: ep }; continue; }
+        // 基础设施类失败：按入口记熔断并切备用入口（业务性拒绝不切）
+        if (hostFailover.INFRA_STATUS.has(r.status)) {
+          hostFailover.noteFailure(h, 'http');
+          last = { ok: false, error: `HTTP ${r.status}`, code: 'network', http: r.status, endpoint: ep };
+          infra = true; break;
+        }
+        let j = null; try { j = await r.json(); } catch (_) {}
+        const code = j && j.code !== undefined ? Number(j.code) : null;
+        const msg = String((j && (j.msg || j.message || j.error)) || '');
+        if (RATE_LIMIT_CODES.has(code)) {
+          hostFailover.noteSuccess(h);
+          reportRateLimit(opts.uid, j, ep);
+          return { ok: false, error: msg || ('限流 code=' + code), code, http: r.status, endpoint: ep, rateLimited: true };
+        }
+        // 与 health.js 同口径：裸「令牌/token」或业务「未授权」不判失效，避免误标健康态与自动切号
+        if (r.status === 401 || code === 401 || /令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(msg)) {
+          return { ok: false, error: '令牌失效', code: 'auth_failed', http: r.status, endpoint: ep, authFailed: true };
+        }
+        if (r.ok && (code === 0 || code === null || code === 200)) {
+          hostFailover.noteSuccess(h);
+          return { ok: true, data: j && j.data !== undefined ? j.data : j, code, endpoint: ep, http: r.status };
+        }
+        // 业务性拒绝：端点正确，不再试下一个前缀，也不切主机
+        return { ok: false, error: msg || `code=${code ?? r.status}`, code: code ?? r.status, http: r.status, endpoint: ep };
+      } catch (e) {
+        hostFailover.noteFailure(h, 'network');
+        last = { ok: false, error: e.message, code: 'network', endpoint: ep };
+        infra = true; // 端点用尽后切下一个主机
       }
-      // 与 health.js 同口径：裸「令牌/token」或业务「未授权」不判失效，避免误标健康态与自动切号
-      if (r.status === 401 || code === 401 || /令牌(已)?(失效|过期|无效)|token.*(失效|过期|无效|invalid|expired|revoked)|未登录|not\s*logged\s*in/i.test(msg)) {
-        return { ok: false, error: '令牌失效', code: 'auth_failed', http: r.status, endpoint: ep, authFailed: true };
-      }
-      if (r.ok && (code === 0 || code === null || code === 200)) {
-        return { ok: true, data: j && j.data !== undefined ? j.data : j, code, endpoint: ep, http: r.status };
-      }
-      // 业务性拒绝：端点正确，不再试下一个前缀
-      return { ok: false, error: msg || `code=${code ?? r.status}`, code: code ?? r.status, http: r.status, endpoint: ep };
-    } catch (e) {
-      last = { ok: false, error: e.message, code: 'network', endpoint: ep };
     }
+    if (!infra) break; // 已有业务结论或无基础设施失败
   }
   return last;
 }

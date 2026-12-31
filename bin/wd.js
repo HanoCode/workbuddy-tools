@@ -113,6 +113,40 @@ async function main() {
       return out(await api('GET', '/api/credit-ledger', { days: rest[0] }));
     case 'watch':
       return out(await api('POST', '/api/upstream-watch/run'));
+    case 'schedcheckin': {
+      // 本机系统级定时签到（不走回环 API：daemon 未运行时也能安装/卸载/按点签到）
+      const s = require('../daemon/scheduled-checkin.js');
+      const sub = rest[0] || 'status';
+      if (sub === 'status') return out(await s.status());
+      if (sub === 'install') return out(await s.install({ hour: rest[1] !== undefined ? Number(rest[1]) : 9, minute: rest[2] !== undefined ? Number(rest[2]) : 5 }));
+      if (sub === 'uninstall') return out(await s.uninstall());
+      if (sub === 'run') return out(await s.runOnce());
+      throw new Error('用法: wd schedcheckin status|install <hour> <minute>|uninstall|run');
+    }
+    case 'cloudexport': {
+      // 可选云端签到的凭据导出：走本机文件，不经过回环 API；默认只给脱敏摘要
+      const ce = require('../daemon/cloud-export.js');
+      const r = ce.exportSecret({ profile: rest[0] || undefined, base64: hasFlag('base64') });
+      if (!r.ok) return out(r);
+      if (asJson && !hasFlag('show')) return out({ ok: true, profile: r.profile, count: r.count, format: r.format, items: r.items });
+      if (!hasFlag('show')) {
+        console.log(`云端签到凭据（${r.profile}）：${r.count} 个账号 · 格式 ${r.format}`);
+        table(r.items.map((x) => ({
+          uid: x.uid, domain: x.domain || '-', issuer: x.issuer || '-',
+          expires: x.expiresAt ? new Date(x.expiresAt).toLocaleString() : '未知',
+          state: x.expired ? '已过期' : '有效',
+        })), [
+          { key: 'uid', label: 'UID(前8)' }, { key: 'domain', label: '域', max: 18 }, { key: 'issuer', label: '签发方', max: 24 },
+          { key: 'expires', label: '过期时间' }, { key: 'state', label: '状态' },
+        ]);
+        console.log('开启：GitHub 仓库 Settings → Secrets and variables → Actions → New repository secret，');
+        console.log('      名称 WD_CLOUD_ACCOUNTS，值为导出的串；详见 docs/CLOUD_CHECKIN.md');
+        console.log('输出串：node bin/wd.js cloudexport --show [--base64] [profile]（明文仅在你显式索取时打印）');
+        return 0;
+      }
+      console.log(r.secret);
+      return 0;
+    }
     case 'groups': {
       const sub = rest[0] || 'list';
       if (sub === 'list') return out(await api('GET', '/api/groups'));
@@ -176,6 +210,8 @@ async function main() {
   expiry                   积分到期分桶（7 天内）
   ledger [天]              积分收支总账（只记余额差，不归因）
   watch                    立即探测官方只读端点指纹
+  schedcheckin [status|install <hour> <minute>|uninstall|run]  三平台系统级定时签到
+  cloudexport [profile] [--base64] [--show]  云端签到凭据（默认脱敏摘要，--show 才输出明文串）
   groups [list|create|set|active|remove]
   trash [list|restore|purge|empty]
   config [get|set k=v ...]

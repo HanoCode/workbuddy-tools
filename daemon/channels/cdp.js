@@ -7,6 +7,7 @@
 const { log, sleep } = require('../core.js');
 
 const panelSource = require('../../panel/panel.js');
+const clientProfiles = require('../client-profiles.js');
 const API_RE = /\/auth|\/token|login|realms/i; // 登录/令牌类请求特征（只看 URL，不读请求体）
 
 // 若用户自行以官方开发模式（NODE_ENV=development）启动客户端，渲染层会常驻性能浮层
@@ -54,11 +55,13 @@ class CdpChannel {
       const r = await fetch(`http://127.0.0.1:${this.port}/json/list`, { signal: AbortSignal.timeout(1500) });
       this.endpointReachable = true;
       const list = await r.json();
-      // 选主页面：file:// 且路径含 WorkBuddy(.app| AI.app)；设置窗口/工具窗口降权
+      // 选主页面：只认注册表中 desktop 类客户端的渲染页（WorkBuddy 家族的 .app 路径 /
+      // Qoder、Trae 的 <slug>-app:// 自定义协议 / title 品牌前缀）；设置窗口/工具窗口降权。
+      // 判据集中在 client-profiles.targetProfile，避免在此散落品牌正则；第三方页面一律不注入。
       const score = (t) => {
         const url = String(t.url || '');
         const title = String(t.title || '');
-        if (!/(?:WorkBuddy(?: AI)?|CodeBuddy(?: CN)?)\.app/i.test(url) && !/^(?:WorkBuddy|CodeBuddy)/i.test(title)) return -1;
+        if (!clientProfiles.isClientTarget(url, title)) return -1;
         if (/windowAppId=settings|windowKind=settings|utility/i.test(url)) return 5;
         return 10;
       };

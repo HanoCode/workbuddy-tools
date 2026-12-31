@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const cp = require('./client-profiles.js');
 
 const IS_MAC = process.platform === 'darwin';
 const IS_WIN = process.platform === 'win32';
@@ -43,7 +44,9 @@ function wbRoot() { return process.env.WD_WB_ROOT || path.join(homeDir(), '.work
 // 按 profile 推导官方数据根：AI 端与 CN 端各用独立目录（原版 profiles.js），
 // 避免继承自父进程的 WD_WB_ROOT 把 AI 实例指到 CN 的 ~/.workbuddy（串端）。
 function wbRootFor(profile) {
-  if (/ai$/i.test(String(profile || ''))) return path.join(homeDir(), '.workbuddy-ai');
+  const p = cp.byId(profile);
+  const rel = p ? p.wbRoot : (/ai$/i.test(String(profile || '')) ? '.workbuddy-ai' : null);
+  if (rel && rel !== '.workbuddy') return path.join(homeDir(), rel);
   return wbRoot();
 }
 function projectsDir() { return path.join(wbRoot(), 'projects'); }
@@ -58,7 +61,10 @@ function appAuthFile() { return path.join(appAuthDir(), appAuthName()); }
 function appAuthVariants() {
   return ['workbuddy-desktop-dev.info', 'workbuddy-desktop.info'].map((n) => path.join(appAuthDir(), n));
 }
-function authNameFor(profile) { return AUTH_NAMES[String(profile || 'workbuddy-cn')] || AUTH_NAMES['workbuddy-cn']; }
+function authNameFor(profile) {
+  const p = cp.byId(profile);
+  return (p && p.authName) || AUTH_NAMES[String(profile || 'workbuddy-cn')] || AUTH_NAMES['workbuddy-cn'];
+}
 function authFileFor(profile, env = process.env) {
   if (env.WD_AUTH_FILE) return path.resolve(env.WD_AUTH_FILE);
   return path.join(extensionAuth(), authNameFor(profile));
@@ -141,13 +147,9 @@ function appBinCandidates(profile) {
 }
 
 function dataDirFor(profile) {
-  const map = {
-    'workbuddy-cn': 'WorkDaddy',
-    'codebuddy-cn': 'WorkDaddy-CodeBuddy-CN',
-    'workbuddy-ai': 'WorkDaddy-AI-lite',
-    'codebuddy-ai': 'WorkDaddy-CodeBuddy-AI',
-  };
-  return path.join(appSupport(), map[profile] || 'WorkDaddy');
+  const p = cp.byId(profile);
+  if (p && p.dataDir) return path.join(appSupport(), p.dataDir); // 每个 profile 独立数据目录，避免串端
+  return path.join(appSupport(), 'WorkDaddy');
 }
 
 // 打开外部 URL（参数数组，不经 shell）

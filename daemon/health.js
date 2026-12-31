@@ -23,63 +23,99 @@ function peekHealth(uid) {
   return healthCache.get(uid) || null;
 }
 
-// 防御性解析。真实结构（2026-12-26 实测 /v2/billing/meter/get-user-resource）：
-//   data.Response.Data.{TotalCount, TotalDosage, Accounts:[{CapacityRemain, CapacitySize,
-//   CapacityUnit:'credits', PackageName, PackageCode, SubProductCode, DeductionEndTime, Status}]}
-// credits = Σ CapacityRemain；segments 按 DeductionEndTime 升序（先到期先用）。
-// 同时保留旧字段名兜底（TotalCredits/creditSegments，官方漂移过命名）。
-//
+// 防御性解析 + 官方响应契约诊断（纯函数，供 health 解析与 test/contract.test.js 共用）。
+// 已观测两种形状（脱敏合成契约，不来自真实账号）：
+//   A) accounts: Response.Data.Accounts[] → CapacityRemain / CapacitySize / DeductionEndTime /
+//      PackageName / PackageCode / SubProductCode（2026-12-26 实测）
+//   B) groups: CreditGroups[] / Packages[] → Kind / PackageCode / CycleRemainCapacity /
+//      CycleTotalCapacity（官方漂移后的形状，2026-12-31 契约回归覆盖）
+// 旧字段名（TotalCredits / creditSegments）仍走 B 分支兜底。
 // 口径拆分（2026-12-28 实测）：客户端「积分余额」不含个人体验版包
-// （SubProductCode=sp_tcaca_codebuddy_ide，实测 1785.81 = Σ2285.81 − 体验版500）；
-// 裂变/补偿等 bonus 包（sp_tcaca_codebuddyide_bonus_pack）计入余额。
-//   credits      = billing Σ 全口径（调度/切号门槛沿用，体验版也可用掉的额度）
-//   clientCredits= 客户端「积分余额」口径（面板展示用）= credits − trialCredits
+// （SubProductCode=sp_tcaca_codebuddy_ide）；裂变/补偿 bonus 包计入余额。
+//   credits      = billing Σ 全口径（调度/切号门槛沿用）
+//   clientCredits= 客户端「积分余额」口径 = credits − trialCredits
 //   trialCredits = 体验版包剩余；segments[].trial 标记体验版分段
-function parseCredits(data) {
-  if (!data || typeof data !== 'object') return null;
-  const num = (v) => { const n = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(n) ? n : null; };
+const SEG_REMAIN = ['CapacityRemain', 'CycleRemainCapacity', 'cycleRemainCapacity', 'CycleRemain', 'remaining'];
+const SEG_TOTAL = ['CapacitySize', 'CycleTotalCapacity', 'cycleTotalCapacity', 'CycleTotal', 'total'];
+const SEG_EXPIRY = ['DeductionEndTime', 'expiresAt', 'expireAt', 'endTime', 'validUntil', 'ExpireTime'];
+const SEG_CODE = ['PackageCode', 'packageCode', 'SubProductCode', 'Kind', 'kind'];
+const SEG_NAME = ['PackageName', 'Source', 'source', 'name'];
+// Kind 语义：plan_* / month* / subscription* 属月包清零；其余已知为活动/赠送/专属
+const MONTHLY_KIND = /^(plan[_-]|month|monthly|subscription)/i;
+const KNOWN_KIND = /^(plan[_-]|month|monthly|subscription|benefit|model_exclusive|campaign|gift|bonus|reward|promo|trial|free|base|pro)/i;
+
+function contractNum(v) { const n = typeof v === 'number' ? v : parseFloat(v); return Number.isFinite(n) ? n : null; }
+function contractField(o, names) {
+  for (const n of names) if (o && o[n] !== undefined && o[n] !== null && o[n] !== '') return o[n];
+  return undefined;
+}
+// 到期时间：Unix 秒/毫秒 / ISO 字符串统一为毫秒；无法解析返回 NaN（诊断项，不静默吞成 null）
+function contractExpiry(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw === 'number') return raw < 1e11 ? raw * 1000 : raw;
+  const s = String(raw).trim();
+  // 纯数字字符串才是 Unix 时间戳；ISO 日期字符串必须先走 Date.parse
+  if (/^\d+(\.\d+)?$/.test(s)) { const n = Number(s); return n < 1e11 ? n * 1000 : n; }
+  const p = Date.parse(s);
+  return Number.isFinite(p) ? p : NaN;
+}
+
+// 返回 { parsed, shape, unknownKinds, duplicated, malformed, negative, groups }
+// diagnostics 只描述「形状是否可信」，不改变 parsed 的既有口径。
+function parseCreditsContract(data) {
+  const diagnostics = { shape: 'unknown', unknownKinds: [], duplicated: [], malformed: [], negative: [], groups: 0 };
+  if (!data || typeof data !== 'object') return { parsed: null, ...diagnostics };
   const d = data.Response && data.Response.Data ? data.Response.Data : data;
   const accounts = Array.isArray(d.Accounts) ? d.Accounts : null;
-  if (accounts) {
-    const segments = accounts
-      .filter((a) => String(a.CapacityUnit || 'credits') === 'credits')
-      .map((a) => ({
-        remaining: num(a.CapacityRemain) ?? 0,
-        total: num(a.CapacitySize) ?? 0,
-        expiresAt: num(a.DeductionEndTime) ?? null,
-        source: String(a.PackageName || a.PackageCode || ''),
-        packageCode: String(a.PackageCode || ''),
-        trial: String(a.SubProductCode || '') === 'sp_tcaca_codebuddy_ide' || /体验版/.test(String(a.PackageName || '')),
-      }))
-      .filter((s) => s.remaining > 0)
-      .sort((a, b) => (a.expiresAt || 0) - (b.expiresAt || 0));
-    const credits = segments.reduce((n, s) => n + s.remaining, 0);
-    const trialCredits = segments.reduce((n, s) => n + (s.trial ? s.remaining : 0), 0);
-    return {
-      credits,
-      clientCredits: credits - trialCredits,
-      trialCredits,
-      creditUnlimited: false,
-      segments: segments.slice(0, 6),
-      segmentTotal: segments.length,
-    };
+  const rawSegments = accounts || (Array.isArray(d.CreditGroups) ? d.CreditGroups : null)
+    || (Array.isArray(d.Packages) ? d.Packages : null)
+    || (Array.isArray(d.creditSegments) ? d.creditSegments : null)
+    || (Array.isArray(d.CreditSegments) ? d.CreditSegments : null)
+    || (Array.isArray(d.creditGroups) ? d.creditGroups : null);
+  diagnostics.shape = accounts ? 'accounts' : rawSegments ? 'groups' : 'scalar';
+  const seen = new Set();
+  const segments = [];
+  for (const a of (rawSegments || [])) {
+    if (!a || typeof a !== 'object') continue;
+    if (accounts && String(a.CapacityUnit || 'credits') !== 'credits') continue;
+    const code = String(contractField(a, SEG_CODE) || '');
+    const source = String(contractField(a, SEG_NAME) || code || '');
+    if (code && !KNOWN_KIND.test(code)) diagnostics.unknownKinds.push(code);
+    if (code && seen.has(code)) diagnostics.duplicated.push(code);
+    if (code) seen.add(code);
+    const remaining = contractNum(contractField(a, SEG_REMAIN)) ?? 0;
+    const total = contractNum(contractField(a, SEG_TOTAL)) ?? 0;
+    const exp = contractExpiry(contractField(a, SEG_EXPIRY));
+    if (Number.isNaN(exp)) diagnostics.malformed.push({ code, field: 'expiresAt' });
+    if (remaining < 0 || total < 0) diagnostics.negative.push(code || source);
+    segments.push({
+      remaining, total,
+      expiresAt: Number.isFinite(exp) ? exp : null,
+      source, packageCode: code,
+      trial: String(a.SubProductCode || '') === 'sp_tcaca_codebuddy_ide' || /体验版/.test(source),
+    });
   }
-  const credits = num(d.TotalCredits) ?? num(d.totalCredits) ?? num(d.credits) ?? num(d.credit);
-  const unlimited = d.creditUnlimited === true || d.CreditUnlimited === true;
-  const rawSegments = d.creditSegments || d.CreditSegments || d.CreditGroups || d.creditGroups || [];
-  const segments = (Array.isArray(rawSegments) ? rawSegments : [])
-    .map((s) => ({
-      remaining: num(s.remaining) ?? 0,
-      total: num(s.total) ?? 0,
-      expiresAt: num(s.expiresAt) ?? null,
-      source: String(s.source || s.name || ''),
-      trial: false,
-    }))
-    .filter((s) => s.total > 0)
+  diagnostics.groups = segments.length;
+  const usable = segments
+    .filter((s) => accounts ? s.remaining > 0 : s.total > 0)
     .sort((a, b) => (a.expiresAt || 0) - (b.expiresAt || 0));
-  const total = credits ?? segments.reduce((n, s) => n + s.remaining, 0);
-  return { credits: total, clientCredits: total, trialCredits: 0, creditUnlimited: unlimited, segments: segments.slice(0, 6) };
+  const sum = usable.reduce((n, s) => n + s.remaining, 0);
+  const trialCredits = usable.reduce((n, s) => n + (s.trial ? s.remaining : 0), 0);
+  const scalar = contractNum(d.TotalCredits) ?? contractNum(d.totalCredits) ?? contractNum(d.credits) ?? contractNum(d.credit);
+  const unlimited = d.creditUnlimited === true || d.CreditUnlimited === true;
+  const total = accounts ? sum : (scalar ?? sum);
+  const parsed = {
+    credits: total,
+    clientCredits: accounts ? total - trialCredits : total,
+    trialCredits: accounts ? trialCredits : 0,
+    creditUnlimited: unlimited,
+    segments: usable.slice(0, 6),
+    ...(accounts ? { segmentTotal: usable.length } : {}),
+  };
+  return { parsed, ...diagnostics };
 }
+
+function parseCredits(data) { return parseCreditsContract(data).parsed; }
 
 // 积分查询（带缓存；force=true 跳过缓存强制回源，供面板刷新/打开面板使用）。
 // 失败抛错由调用方决定如何呈现。
@@ -175,4 +211,4 @@ function invalidate(uid) {
   if (uid) { creditCache.delete(uid); healthCache.delete(uid); }
   else { creditCache.clear(); healthCache.clear(); }
 }
-module.exports = { checkUid, checkAll, fetchCredits, peekCredits, peekHealth, parseCredits, invalidate };
+module.exports = { checkUid, checkAll, fetchCredits, peekCredits, peekHealth, parseCredits, parseCreditsContract, invalidate };

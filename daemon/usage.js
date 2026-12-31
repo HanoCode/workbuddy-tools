@@ -340,4 +340,6 @@ function pruneOld(keepDays = 90) {
   return removed;
 }
 
-module.exports = { scanTokens, syncCredits, syncCreditsUid, queryCredits, pruneOld };
+// walkJsonl / parseFile / sessionOwners / copySessionIds 供 ratelimit-scan.js 复用同一套
+// 只读遍历与 per-file 缓存纪律（避免两套会话文件扫描逻辑漂移）。
+module.exports = { scanTokens, syncCredits, syncCreditsUid, queryCredits, pruneOld, walkJsonl, parseFile, sessionOwners, copySessionIds };

@@ -27,12 +27,15 @@ function flatten(data) {
 
 function parseCheckinStatus(data) {
   const d = flatten(data);
-  const signed = ['checked_in', 'is_checked_in', 'signed_today', 'is_signed', 'today_signed', 'checkined']
+  const signedField = ['checked_in', 'is_checked_in', 'signed_today', 'is_signed', 'today_signed', 'checkined']
     .find((k) => d[k] !== undefined);
+  // signedField 是键名，取值后判布尔/字符串；此前误把键名当值比较，导致 isSigned 恒 false
+  const signed = signedField !== undefined ? d[signedField] : undefined;
   const statusField = String(d.checkin_status || d.status || '').toLowerCase();
-  const recognized = signed !== undefined || /^(signed|checked|claimed|already|done)$/.test(statusField);
-  const isSigned = signed !== undefined ? (signed === true || signed === 1 || signed === 'true' || signed === '1')
-    : /^(signed|checked|claimed|already|done)$/.test(statusField);
+  const statusSigned = /^(signed|checked|claimed|already|done)$/.test(statusField);
+  const recognized = signedField !== undefined || statusSigned;
+  const isSigned = signedField !== undefined ? (signed === true || signed === 1 || signed === 'true' || signed === '1')
+    : statusSigned;
   const streak = d.streak_days ?? (d.streak && d.streak.days) ?? d.continuous_days ?? null;
   const credits = d.today_credit ?? d.credit ?? d.reward ?? d.total_credits ?? null;
   return { recognized, isSigned: !!isSigned, streakDays: streak != null ? Number(streak) : null, credits: credits != null ? Number(credits) || null : null };
